@@ -1,15 +1,15 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import {
   Camera,
   Plus,
   Trash2,
-  ArrowUp,
-  ArrowDown,
   LogOut,
   RefreshCw,
   Navigation,
   MapPin,
   CheckCircle2,
+  Map as MapIcon,
+  X,
 } from 'lucide-react';
 import type { StoreRecord } from '../types/store';
 import type {
@@ -22,6 +22,8 @@ import type {
 import { getTodayDateKey } from '../App';
 
 type DriverScreen = 'menu' | 'create' | 'active' | 'load';
+
+const ROUTE_CHUNK_SIZE = 9;
 
 const DELAY_REASONS: DelayReasonType[] = [
   'Не ја сака робата',
@@ -90,6 +92,77 @@ function extractCoordsOrQueryFromMapsUrl(rawUrl: string): string {
   return '';
 }
 
+function parseLatLng(st: any): { lat: number; lng: number } | null {
+  const rawLat = Number(st?.lat ?? st?.latitude);
+  const rawLng = Number(st?.lng ?? st?.longitude);
+  if (
+    Number.isFinite(rawLat) &&
+    Number.isFinite(rawLng) &&
+    Math.abs(rawLat) <= 90 &&
+    Math.abs(rawLng) <= 180 &&
+    (rawLat !== 0 || rawLng !== 0)
+  ) {
+    return { lat: rawLat, lng: rawLng };
+  }
+
+  const loc = String(st?.location || '').trim();
+  if (!loc) return null;
+
+  const extracted = extractCoordsOrQueryFromMapsUrl(loc);
+  const candidate = extracted || loc;
+  const pairMatch = candidate.match(/(-?\d{1,2}\.\d+)\s*,\s*(-?\d{1,3}\.\d+)/);
+  if (pairMatch) {
+    const lat = Number(pairMatch[1]);
+    const lng = Number(pairMatch[2]);
+    if (
+      Number.isFinite(lat) &&
+      Number.isFinite(lng) &&
+      Math.abs(lat) <= 90 &&
+      Math.abs(lng) <= 180
+    ) {
+      return { lat, lng };
+    }
+  }
+  return null;
+}
+
+function ensureLeafletLoaded(): Promise<any> {
+  return new Promise((resolve, reject) => {
+    const w = window as any;
+    if (w.L && typeof w.L.map === 'function') {
+      resolve(w.L);
+      return;
+    }
+
+    if (!document.getElementById('leaflet-css-cdn')) {
+      const link = document.createElement('link');
+      link.id = 'leaflet-css-cdn';
+      link.rel = 'stylesheet';
+      link.href = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css';
+      document.head.appendChild(link);
+    }
+
+    const existingScript = document.getElementById(
+      'leaflet-js-cdn'
+    ) as HTMLScriptElement | null;
+    if (existingScript) {
+      existingScript.addEventListener('load', () => resolve((window as any).L));
+      existingScript.addEventListener('error', () =>
+        reject(new Error('Leaflet failed to load'))
+      );
+      return;
+    }
+
+    const script = document.createElement('script');
+    script.id = 'leaflet-js-cdn';
+    script.src = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';
+    script.async = true;
+    script.onload = () => resolve((window as any).L);
+    script.onerror = () => reject(new Error('Leaflet failed to load'));
+    document.head.appendChild(script);
+  });
+}
+
 export default function DriverWorkspace({
   user,
   stores,
@@ -121,6 +194,9 @@ export default function DriverWorkspace({
 
   const [screen, setScreen] = useState<DriverScreen>('menu');
   const [draftStoreIds, setDraftStoreIds] = useState<string[]>([]);
+  const [positionDrafts, setPositionDrafts] = useState<Record<number, string>>(
+    {}
+  );
   const [singleInput, setSingleInput] = useState('');
 
   const [selectedComm, setSelectedComm] = useState('');
@@ -134,6 +210,20 @@ export default function DriverWorkspace({
   const [inspectedStoreId, setInspectedStoreId] = useState<string | null>(null);
   const [lastTapId, setLastTapId] = useState<string | null>(null);
   const [lastTapTime, setLastTapTime] = useState<number>(0);
+
+  const [fullRouteMapIds, setFullRouteMapIds] = useState<string[] | null>(
+    null
+  );
+  const [navBatchIndex, setNavBatchIndex] = useState<number>(0);
+  const [navStarted, setNavStarted] = useState<boolean>(false);
+
+  const mapContainerRef = useRef<HTMLDivElement | null>(null);
+  const mapInstanceRef = useRef<any>(null);
+
+  useEffect(() => {
+    setNavBatchIndex(0);
+    setNavStarted(false);
+  }, [activeRoute?.id, activeRoute?.stops?.length]);
 
   const storeById = useMemo(() => {
     const map = new Map<string, StoreRecord>();
@@ -254,6 +344,7 @@ export default function DriverWorkspace({
 
   const openCreate = () => {
     setDraftStoreIds([]);
+    setPositionDrafts({});
     setAddedBatches([]);
     setPhotoPreview('');
     setPhotoCodes('');
@@ -267,6 +358,7 @@ export default function DriverWorkspace({
       return;
     }
     setDraftStoreIds(activeRoute.stops.map((st) => String(st.storeId)));
+    setPositionDrafts({});
     setAddedBatches([]);
     setPhotoPreview('');
     setPhotoCodes('');
@@ -277,15 +369,22 @@ export default function DriverWorkspace({
   const addStoreId = (id: string) => {
     const clean = String(id || '');
     if (!clean) return;
-    setDraftStoreIds((prev) => (prev.includes(clean) ? prev : [...prev, clean]));
+    setDraftStoreIds((prev) => {
+      if (prev.includes(clean)) return prev;
+      setPositionDrafts({});
+      return [...prev, clean];
+    });
   };
 
   const toggleDraftStore = (id: string) => {
     const clean = String(id || '');
     if (!clean) return;
-    setDraftStoreIds((prev) =>
-      prev.includes(clean) ? prev.filter((x) => x !== clean) : [...prev, clean]
-    );
+    setDraftStoreIds((prev) => {
+      setPositionDrafts({});
+      return prev.includes(clean)
+        ? prev.filter((x) => x !== clean)
+        : [...prev, clean];
+    });
   };
 
   const addCurrentGroupToRoute = () => {
@@ -308,6 +407,7 @@ export default function DriverWorkspace({
       });
       return Array.from(set);
     });
+    setPositionDrafts({});
 
     setAddedBatches((prev) =>
       prev.includes(label) ? prev : [...prev, label]
@@ -334,6 +434,7 @@ export default function DriverWorkspace({
       });
       return Array.from(set);
     });
+    setPositionDrafts({});
     onNotify(
       'success',
       `Селектирани ${withOrder.length} дуќани што имаат нарачка.`
@@ -349,6 +450,7 @@ export default function DriverWorkspace({
       });
       return Array.from(set);
     });
+    setPositionDrafts({});
     onNotify(
       'success',
       `Селектирани ${filteredStores.length} дуќани во рутата.`
@@ -359,6 +461,7 @@ export default function DriverWorkspace({
     if (!filteredStores.length) return;
     const removeSet = new Set(filteredStores.map((s) => String(s.id)));
     setDraftStoreIds((prev) => prev.filter((id) => !removeSet.has(id)));
+    setPositionDrafts({});
     onNotify('success', 'Отселектирани дуќаните од тековниот филтер.');
   };
 
@@ -470,6 +573,7 @@ export default function DriverWorkspace({
     });
 
     setDraftStoreIds(enriched.map((x) => x.id));
+    setPositionDrafts({});
     onNotify(
       'success',
       'Применет предлог редослед за возење. Можеш да го прилагодиш.'
@@ -480,8 +584,9 @@ export default function DriverWorkspace({
     const st: any = storeById.get(String(storeId));
     if (!st) return '';
 
-    if (st.lat && st.lng) {
-      return `${st.lat},${st.lng}`;
+    const coords = parseLatLng(st);
+    if (coords) {
+      return `${coords.lat},${coords.lng}`;
     }
 
     const loc = String(st.location || '').trim();
@@ -518,7 +623,7 @@ export default function DriverWorkspace({
     )}&travelmode=driving`;
   };
 
-  const buildFullRouteMapsUrl = (storeIds: string[]): string => {
+  const buildBatchMapsUrl = (storeIds: string[]): string => {
     const targets = storeIds
       .map((id) => getStoreWaypointString(id))
       .filter(Boolean);
@@ -530,7 +635,7 @@ export default function DriverWorkspace({
       )}&travelmode=driving`;
     }
 
-    const limited = targets.slice(0, 10);
+    const limited = targets.slice(0, ROUTE_CHUNK_SIZE);
     const destination = limited[limited.length - 1];
     const waypoints = limited.slice(0, -1).join('|');
     return `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(
@@ -546,36 +651,82 @@ export default function DriverWorkspace({
     }
   };
 
-  const openRouteInMaps = (storeIds: string[]) => {
+  const getBatches = (storeIds: string[]): string[][] => {
+    const chunks: string[][] = [];
+    for (let i = 0; i < storeIds.length; i += ROUTE_CHUNK_SIZE) {
+      chunks.push(storeIds.slice(i, i + ROUTE_CHUNK_SIZE));
+    }
+    return chunks;
+  };
+
+  const handleStartOrContinueNavigation = (storeIds: string[]) => {
     if (!storeIds.length) {
-      onNotify('error', 'Нема дуќани во рутата за проверка на мапа.');
+      onNotify('error', 'Нема дуќани во рутата за навигација.');
       return;
     }
-    const url = buildFullRouteMapsUrl(storeIds);
+    const batches = getBatches(storeIds);
+    const safeIdx = Math.min(navBatchIndex, batches.length - 1);
+    const batchIds = batches[safeIdx] || [];
+    const url = buildBatchMapsUrl(batchIds);
     if (!url) {
       onNotify('error', 'Нема доволно податоци за локација.');
       return;
     }
-    if (storeIds.length > 10) {
+
+    launchExternalUrl(url);
+    setNavStarted(true);
+
+    if (batches.length > 1) {
+      const nextIdx = (safeIdx + 1) % batches.length;
+      setNavBatchIndex(nextIdx);
       onNotify(
         'success',
-        'Google Maps прикажува до 10 станици одеднаш — отворени се првите 10.'
+        `Отворена навигација за следните ${batchIds.length} точки. По завршување стисни „Продолжи со рутата“.`
       );
     }
-    launchExternalUrl(url);
   };
 
-  const moveStop = (idx: number, dir: -1 | 1) => {
-    const target = idx + dir;
-    if (target < 0 || target >= draftStoreIds.length) return;
+  const applyStopPositionChange = (fromIdx: number, rawValue: string) => {
+    const clean = rawValue.replace(/[^\d]/g, '');
+    setPositionDrafts((prev) => ({ ...prev, [fromIdx]: clean }));
+
+    if (!clean) return;
+    const parsed = Number.parseInt(clean, 10);
+    if (Number.isNaN(parsed)) return;
+
+    const total = draftStoreIds.length;
+    if (total <= 1) return;
+
+    const clampedTargetIdx = Math.max(0, Math.min(total - 1, parsed - 1));
+    if (clampedTargetIdx === fromIdx) {
+      setPositionDrafts({});
+      return;
+    }
+
     const copy = [...draftStoreIds];
-    const [item] = copy.splice(idx, 1);
-    copy.splice(target, 0, item);
+    const [movedItem] = copy.splice(fromIdx, 1);
+    copy.splice(clampedTargetIdx, 0, movedItem);
+
     setDraftStoreIds(copy);
+    setPositionDrafts({});
+    onNotify(
+      'success',
+      `Поместено на позиција #${clampedTargetIdx + 1} — редоследот е пренумериран.`
+    );
+  };
+
+  const handlePositionBlur = (idx: number) => {
+    setPositionDrafts((prev) => {
+      if (!(idx in prev)) return prev;
+      const next = { ...prev };
+      delete next[idx];
+      return next;
+    });
   };
 
   const removeStop = (idx: number) => {
     setDraftStoreIds((prev) => prev.filter((_, i) => i !== idx));
+    setPositionDrafts({});
   };
 
   const handleThinRowTap = (storeId: string) => {
@@ -624,6 +775,8 @@ export default function DriverWorkspace({
       fullRouteLoaded: activeRoute?.fullRouteLoaded || false,
       stops,
     });
+    setNavBatchIndex(0);
+    setNavStarted(false);
     onNotify('success', 'Рутата е зачувана.');
     setScreen('active');
   };
@@ -647,6 +800,8 @@ export default function DriverWorkspace({
       updatedAt: Date.now(),
       isActive: false,
     });
+    setNavBatchIndex(0);
+    setNavStarted(false);
     onNotify('success', 'Целата рута е успешно завршена!');
     setScreen('menu');
   };
@@ -699,6 +854,165 @@ export default function DriverWorkspace({
     }
     launchExternalUrl(url);
   };
+
+  const mapPoints = useMemo(() => {
+    if (!fullRouteMapIds) return [];
+    return fullRouteMapIds.map((id, index) => {
+      const st: any = storeById.get(String(id));
+      const coords = parseLatLng(st);
+      return {
+        index: index + 1,
+        id: String(id),
+        code: st?.code || '—',
+        name: st?.name || 'Дуќан',
+        city: st?.city || st?.route || '',
+        coords,
+      };
+    });
+  }, [fullRouteMapIds, storeById]);
+
+  useEffect(() => {
+    if (!fullRouteMapIds || !mapContainerRef.current) return;
+
+    const validCoords = mapPoints
+      .filter((p) => p.coords)
+      .map((p) => [p.coords!.lat, p.coords!.lng] as [number, number]);
+
+    if (validCoords.length === 0) return;
+
+    let cancelled = false;
+
+    ensureLeafletLoaded()
+      .then((L) => {
+        if (cancelled || !mapContainerRef.current || !L) return;
+
+        if (mapInstanceRef.current) {
+          mapInstanceRef.current.remove();
+          mapInstanceRef.current = null;
+        }
+
+        const map = L.map(mapContainerRef.current, {
+          zoomControl: true,
+        });
+        mapInstanceRef.current = map;
+
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+          attribution: '&copy; OpenStreetMap',
+          maxZoom: 19,
+        }).addTo(map);
+
+        mapPoints.forEach((pt) => {
+          if (!pt.coords) return;
+          const badge = L.divIcon({
+            className: 'custom-route-pin',
+            html: `<div style="background:#1d4ed8;color:#fff;font-weight:800;font-size:13px;width:28px;height:28px;border-radius:9999px;display:flex;align-items:center;justify-content:center;border:2px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,0.35);">${pt.index}</div>`,
+            iconSize: [28, 28],
+            iconAnchor: [14, 14],
+          });
+
+          L.marker([pt.coords.lat, pt.coords.lng], { icon: badge })
+            .addTo(map)
+            .bindPopup(
+              `<strong>#${pt.index} [${pt.code}] ${pt.name}</strong><br/>${pt.city}`
+            );
+        });
+
+        if (validCoords.length > 1) {
+          const polyline = L.polyline(validCoords, {
+            color: '#2563eb',
+            weight: 4,
+            opacity: 0.85,
+          }).addTo(map);
+          map.fitBounds(polyline.getBounds(), { padding: [30, 30] });
+        } else {
+          map.setView(validCoords[0], 15);
+        }
+      })
+      .catch(() => {
+        // Ако нема пристап до Leaflet, ќе остане чистиот список со редослед на точки
+      });
+
+    return () => {
+      cancelled = true;
+      if (mapInstanceRef.current) {
+        mapInstanceRef.current.remove();
+        mapInstanceRef.current = null;
+      }
+    };
+  }, [fullRouteMapIds, mapPoints]);
+
+  const fullRouteModal = fullRouteMapIds ? (
+    <div
+      className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-3 sm:p-5"
+      onClick={() => setFullRouteMapIds(null)}
+    >
+      <div
+        className="bg-white rounded-2xl border border-slate-200 max-w-4xl w-full max-h-[90vh] flex flex-col overflow-hidden"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between gap-2">
+          <div>
+            <div className="text-lg font-extrabold text-slate-900">
+              Цела рута на мапа ({fullRouteMapIds.length} точки)
+            </div>
+            <div className="text-sm text-slate-500">
+              Преглед на сите точки и редоследот на движење во апликацијата
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setFullRouteMapIds(null)}
+            className="px-3.5 py-2 rounded-xl bg-slate-100 text-slate-800 text-sm font-bold inline-flex items-center gap-1.5"
+          >
+            <X className="w-4 h-4" />
+            Затвори
+          </button>
+        </div>
+
+        <div className="p-4 overflow-y-auto space-y-4">
+          {mapPoints.some((p) => p.coords) ? (
+            <div
+              ref={mapContainerRef}
+              className="w-full h-80 sm:h-96 rounded-xl border border-slate-200 bg-slate-100 z-0"
+            />
+          ) : (
+            <div className="rounded-xl bg-amber-50 border border-amber-200 p-3.5 text-sm text-amber-950 font-medium">
+              Нема внесени GPS координати за точките — подолу е прикажан
+              целосниот редослед на сите точки во рутата.
+            </div>
+          )}
+
+          <div className="space-y-1.5">
+            <div className="text-base font-bold text-slate-900">
+              Редослед на движење ({mapPoints.length} дуќани)
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+              {mapPoints.map((pt) => (
+                <div
+                  key={`${pt.id}-${pt.index}`}
+                  className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm flex items-center gap-2.5"
+                >
+                  <span className="w-7 h-7 rounded-full bg-blue-600 text-white font-extrabold text-sm flex items-center justify-center shrink-0">
+                    {pt.index}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="font-bold text-slate-900 truncate">
+                      [{pt.code}] {pt.name}
+                    </div>
+                    {pt.city && (
+                      <div className="text-xs text-slate-500 truncate">
+                        {pt.city}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  ) : null;
 
   const inspectedStore: any = inspectedStoreId
     ? storeById.get(inspectedStoreId)
@@ -813,6 +1127,7 @@ export default function DriverWorkspace({
     return (
       <div className="space-y-4">
         {topBar('Шофер — Главно мени', false)}
+        {fullRouteModal}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <button
             type="button"
@@ -877,8 +1192,8 @@ export default function DriverWorkspace({
       <div className="space-y-4 text-base">
         {topBar('Креирај рута', true)}
         {detailsModal}
+        {fullRouteModal}
 
-        {/* Само опции за собирање рути/денови и селектирање нарачки */}
         <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
@@ -1034,7 +1349,6 @@ export default function DriverWorkspace({
             </div>
           )}
 
-          {/* Брзо додавање по шифра/име */}
           <div className="pt-3 border-t border-slate-100 space-y-2">
             <div className="text-base font-bold text-slate-800">
               Додади поединечен дуќан (шифра или име)
@@ -1081,7 +1395,6 @@ export default function DriverWorkspace({
             )}
           </div>
 
-          {/* Додавање преку слика/шифри */}
           <div className="pt-3 border-t border-slate-100 space-y-2.5">
             <label className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-600 text-white text-sm font-bold cursor-pointer">
               <Camera className="w-4 h-4" />
@@ -1122,7 +1435,6 @@ export default function DriverWorkspace({
             )}
           </div>
 
-          {/* Главно копче за креирање рута */}
           <div className="pt-3 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3">
             <div className="text-base font-bold text-slate-800">
               Вкупно избрани дуќани: {draftStoreIds.length}
@@ -1138,7 +1450,6 @@ export default function DriverWorkspace({
           </div>
         </div>
 
-        {/* Преглед и уредување на селектираните точки */}
         <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
@@ -1146,7 +1457,8 @@ export default function DriverWorkspace({
                 Селектирани точки ({draftStoreIds.length} дуќани)
               </div>
               <div className="text-sm text-slate-500">
-                Двоен допир на ред за повеќе инфо и навигација
+                Внеси нов број (пр. 7 наместо 15) и автоматски се прередуваат
+                сите точки • Двоен допир за инфо
               </div>
             </div>
 
@@ -1161,12 +1473,12 @@ export default function DriverWorkspace({
               </button>
               <button
                 type="button"
-                onClick={() => openRouteInMaps(draftStoreIds)}
+                onClick={() => setFullRouteMapIds(draftStoreIds)}
                 disabled={draftStoreIds.length === 0}
                 className="px-3.5 py-2 rounded-xl bg-blue-50 text-blue-700 border border-blue-200 text-sm font-bold inline-flex items-center gap-1.5 disabled:opacity-40"
               >
-                <MapPin className="w-4 h-4" />
-                Провери на Maps
+                <MapIcon className="w-4 h-4" />
+                Види ја целата рута
               </button>
               <button
                 type="button"
@@ -1189,6 +1501,8 @@ export default function DriverWorkspace({
                 const code = st?.code || '—';
                 const name = st?.name || 'Дуќан';
                 const note = getStoreNote(st, id);
+                const inputVal =
+                  idx in positionDrafts ? positionDrafts[idx] : String(idx + 1);
 
                 return (
                   <div
@@ -1197,9 +1511,19 @@ export default function DriverWorkspace({
                     className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 px-3 py-2 bg-slate-50 hover:bg-blue-50/40 select-none"
                   >
                     <div className="min-w-0 flex-1 flex items-center gap-2.5">
-                      <span className="text-base font-extrabold text-blue-700 shrink-0">
-                        {idx + 1}.
-                      </span>
+                      <input
+                        type="number"
+                        min={1}
+                        max={draftStoreIds.length}
+                        value={inputVal}
+                        onClick={(e) => e.stopPropagation()}
+                        onChange={(e) =>
+                          applyStopPositionChange(idx, e.target.value)
+                        }
+                        onBlur={() => handlePositionBlur(idx)}
+                        aria-label={`Реден број за ${name}`}
+                        className="w-16 rounded-lg border border-blue-300 bg-white px-2 py-1.5 text-center text-base font-extrabold text-blue-800 shrink-0"
+                      />
                       <div className="min-w-0 flex-1 leading-snug">
                         <div className="text-base font-bold text-slate-900 truncate">
                           [{code}] {name}
@@ -1216,24 +1540,6 @@ export default function DriverWorkspace({
                       className="flex items-center gap-1.5 shrink-0"
                       onClick={(e) => e.stopPropagation()}
                     >
-                      <button
-                        type="button"
-                        onClick={() => moveStop(idx, -1)}
-                        disabled={idx === 0}
-                        aria-label="Помести нагоре"
-                        className="p-2 rounded-lg bg-white border border-slate-200 disabled:opacity-35"
-                      >
-                        <ArrowUp className="w-4 h-4" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => moveStop(idx, 1)}
-                        disabled={idx === draftStoreIds.length - 1}
-                        aria-label="Помести надолу"
-                        className="p-2 rounded-lg bg-white border border-slate-200 disabled:opacity-35"
-                      >
-                        <ArrowDown className="w-4 h-4" />
-                      </button>
                       <button
                         type="button"
                         onClick={() => removeStop(idx)}
@@ -1260,40 +1566,54 @@ export default function DriverWorkspace({
     const resolvedCount = activeRoute
       ? activeRoute.stops.filter((s) => isStopResolved(s)).length
       : 0;
+    const batches = getBatches(allStopIds);
+    const hasMoreBatches = batches.length > 1 && navStarted;
 
     return (
-      <div className="space-y-3">
+      <div className="space-y-3 text-base">
         {topBar('Активна рута', true)}
         {detailsModal}
+        {fullRouteModal}
 
         {!activeRoute || activeRoute.stops.length === 0 ? (
           <div className="bg-white rounded-2xl border border-slate-200 p-6 text-center space-y-2">
-            <p className="text-sm text-slate-600">Нема активна рута.</p>
+            <p className="text-base text-slate-600">Нема активна рута.</p>
             <button
               type="button"
               onClick={openCreate}
-              className="px-4 py-2 rounded-xl bg-blue-600 text-white text-sm font-bold"
+              className="px-4 py-2 rounded-xl bg-blue-600 text-white text-base font-bold"
             >
               Креирај рута
             </button>
           </div>
         ) : (
           <div className="space-y-2.5">
-            <div className="flex flex-wrap items-center justify-between gap-2 bg-white rounded-2xl border border-slate-200 p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 bg-white rounded-2xl border border-slate-200 p-3.5">
               <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
-                  onClick={() => openRouteInMaps(allStopIds)}
-                  className="px-3 py-1.5 rounded-xl bg-blue-600 text-white text-xs font-bold inline-flex items-center gap-1.5"
+                  onClick={() => handleStartOrContinueNavigation(allStopIds)}
+                  className="px-4 py-2 rounded-xl bg-blue-600 text-white text-sm font-extrabold inline-flex items-center gap-1.5"
                 >
-                  <Navigation className="w-3.5 h-3.5" />
-                  Навигација на цела рута
+                  <Navigation className="w-4 h-4" />
+                  {hasMoreBatches
+                    ? 'Продолжи со рутата'
+                    : 'Пушти навигација'}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setFullRouteMapIds(allStopIds)}
+                  className="px-3.5 py-2 rounded-xl bg-sky-50 text-sky-800 border border-sky-200 text-sm font-bold inline-flex items-center gap-1.5"
+                >
+                  <MapIcon className="w-4 h-4" />
+                  Види ја целата рута
                 </button>
 
                 <button
                   type="button"
                   onClick={openEditActive}
-                  className="px-3 py-1.5 rounded-xl bg-indigo-600 text-white text-xs font-bold"
+                  className="px-3.5 py-2 rounded-xl bg-indigo-600 text-white text-sm font-bold"
                 >
                   Измени рута
                 </button>
@@ -1302,9 +1622,9 @@ export default function DriverWorkspace({
               <button
                 type="button"
                 onClick={handleFinishEntireRoute}
-                className="px-3.5 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-bold inline-flex items-center gap-1.5"
+                className="px-4 py-2 rounded-xl bg-emerald-600 text-white text-sm font-bold inline-flex items-center gap-1.5"
               >
-                <CheckCircle2 className="w-3.5 h-3.5" />
+                <CheckCircle2 className="w-4 h-4" />
                 Заврши цела рута ({resolvedCount}/{activeRoute.stops.length})
               </button>
             </div>
@@ -1322,15 +1642,15 @@ export default function DriverWorkspace({
                 <div
                   key={`${stop.storeId}-${idx}`}
                   onClick={() => handleThinRowTap(String(stop.storeId))}
-                  className="bg-white rounded-xl border border-slate-200 px-3 py-2 space-y-2 text-xs select-none"
+                  className="bg-white rounded-xl border border-slate-200 px-3.5 py-2.5 space-y-2 text-sm select-none"
                 >
                   <div className="flex items-center justify-between gap-2">
                     <div className="min-w-0 flex-1">
-                      <div className="font-bold text-slate-900 truncate">
+                      <div className="text-base font-bold text-slate-900 truncate">
                         {idx + 1}. [{code}] {name}
                       </div>
                       {note && (
-                        <div className="text-[11px] font-medium text-amber-800 truncate">
+                        <div className="text-xs font-medium text-amber-800 truncate">
                           Забелешка: {note}
                         </div>
                       )}
@@ -1343,19 +1663,19 @@ export default function DriverWorkspace({
                         e.stopPropagation();
                         handleNavigateStop(stop, idx);
                       }}
-                      className={`px-2.5 py-1.5 rounded-xl font-bold inline-flex items-center gap-1 shrink-0 ${
+                      className={`px-3 py-1.5 rounded-xl font-bold inline-flex items-center gap-1 shrink-0 ${
                         prevLocked
                           ? 'bg-slate-100 text-slate-400 cursor-not-allowed'
                           : 'bg-blue-50 text-blue-700 border border-blue-200'
                       }`}
                     >
-                      <Navigation className="w-3.5 h-3.5" />
+                      <MapPin className="w-4 h-4" />
                       Навигација
                     </button>
                   </div>
 
                   {prevLocked && (
-                    <div className="text-[11px] text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-2.5 py-1">
+                    <div className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-2.5 py-1.5">
                       За да добиеш навигација за овој дуќан, претходниот мора
                       да се означи како „Завршено“ или „Одложено“.
                     </div>
@@ -1374,7 +1694,7 @@ export default function DriverWorkspace({
                           delayNote: '',
                         })
                       }
-                      className={`flex-1 py-1.5 rounded-xl font-bold ${
+                      className={`flex-1 py-2 rounded-xl font-bold ${
                         status === 'completed'
                           ? 'bg-emerald-600 text-white'
                           : 'bg-emerald-50 text-emerald-800 border border-emerald-200'
@@ -1390,7 +1710,7 @@ export default function DriverWorkspace({
                           delayReason: stop.delayReason || 'Затворен дуќан',
                         })
                       }
-                      className={`flex-1 py-1.5 rounded-xl font-bold ${
+                      className={`flex-1 py-2 rounded-xl font-bold ${
                         status === 'delayed'
                           ? 'bg-amber-600 text-white'
                           : 'bg-amber-50 text-amber-900 border border-amber-200'
@@ -1421,7 +1741,7 @@ export default function DriverWorkspace({
                         ))}
                       </select>
 
-                      <div className="text-[11px] text-rose-900">
+                      <div className="text-xs text-rose-900">
                         {
                           DELAY_EXPLANATIONS[
                             (stop.delayReason ||
@@ -1457,15 +1777,16 @@ export default function DriverWorkspace({
   const reversed = activeRoute ? [...activeRoute.stops].reverse() : [];
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-3 text-base">
       {topBar('Утовар комбе (обратен редослед)', true)}
       {detailsModal}
+      {fullRouteModal}
       {reversed.length === 0 ? (
-        <div className="bg-white rounded-2xl border border-slate-200 p-6 text-center text-sm text-slate-600">
+        <div className="bg-white rounded-2xl border border-slate-200 p-6 text-center text-base text-slate-600">
           Нема активна рута за утовар.
         </div>
       ) : (
-        <div className="bg-white rounded-2xl border border-slate-200 p-3 space-y-1 text-sm">
+        <div className="bg-white rounded-2xl border border-slate-200 p-3 space-y-1.5 text-sm">
           {reversed.map((stItem, idx) => {
             const st = storeById.get(String(stItem.storeId));
             const code = st?.code || '—';
@@ -1479,7 +1800,7 @@ export default function DriverWorkspace({
                 className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 px-3 py-2 bg-slate-50 select-none"
               >
                 <div className="min-w-0 flex-1">
-                  <div className="font-bold text-slate-900 truncate">
+                  <div className="text-base font-bold text-slate-900 truncate">
                     {idx + 1}. [{code}] {name}
                   </div>
                   {note && (
@@ -1488,7 +1809,7 @@ export default function DriverWorkspace({
                     </div>
                   )}
                 </div>
-                <span className="text-slate-600 shrink-0">
+                <span className="text-slate-600 shrink-0 font-semibold">
                   {stItem.warehouseStatus === 'loaded'
                     ? 'Товарано'
                     : stItem.warehouseStatus === 'unloaded'
