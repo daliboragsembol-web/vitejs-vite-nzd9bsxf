@@ -7,6 +7,8 @@ import {
   ArrowDown,
   LogOut,
   RefreshCw,
+  Navigation,
+  MapPin,
 } from 'lucide-react';
 import type { StoreRecord } from '../types/store';
 import type {
@@ -28,6 +30,14 @@ const DELAY_REASONS: DelayReasonType[] = [
   'Останато',
 ];
 
+const DELAY_EXPLANATIONS: Record<DelayReasonType, string> = {
+  'Не ја сака робата': 'Купувачот одбива прием на дел или цела нарачка.',
+  'Нема пари': 'Нема готовина / средства за плаќање при испорака.',
+  'Затворен дуќан': 'Објектот е затворен во моментот на посета.',
+  'Погрешна локација': 'Адресата или координатите не се совпаѓаат со терен.',
+  'Останато': 'Друга причина (задолжително наведи кратко објаснување).',
+};
+
 interface DriverWorkspaceProps {
   user: AppUser;
   stores: StoreRecord[];
@@ -39,6 +49,16 @@ interface DriverWorkspaceProps {
   onLogout: () => void;
   onNotify: (type: 'success' | 'error', text: string) => void;
 }
+
+const WEEKDAYS = [
+  'Понеделник',
+  'Вторник',
+  'Среда',
+  'Четврток',
+  'Петок',
+  'Сабота',
+  'Недела',
+];
 
 export default function DriverWorkspace({
   user,
@@ -70,43 +90,126 @@ export default function DriverWorkspace({
   const [screen, setScreen] = useState<DriverScreen>('menu');
   const [draftStoreIds, setDraftStoreIds] = useState<string[]>([]);
   const [singleInput, setSingleInput] = useState('');
-  const [groupRoute, setGroupRoute] = useState('');
+
+  // Филтри за избор по комерцијалист, ден и град
+  const [selectedComm, setSelectedComm] = useState('');
+  const [selectedDay, setSelectedDay] = useState('');
+  const [selectedCity, setSelectedCity] = useState('');
+
+  // Сликање / шифри
   const [photoPreview, setPhotoPreview] = useState('');
   const [photoCodes, setPhotoCodes] = useState('');
-  const [showOverview, setShowOverview] = useState(false);
+
+  // Модал / прозорче со детали при двоен допир на тенок прозорец
+  const [inspectedStoreId, setInspectedStoreId] = useState<string | null>(null);
+  const [lastTapId, setLastTapId] = useState<string | null>(null);
+  const [lastTapTime, setLastTapTime] = useState<number>(0);
 
   const storeById = useMemo(() => {
     const map = new Map<string, StoreRecord>();
     safeStores.forEach((s) => {
-      if (s.id) map.set(s.id, s);
+      if (s.id) map.set(String(s.id), s);
     });
     return map;
   }, [safeStores]);
-
-  const routesList = useMemo(
-    () =>
-      Array.from(
-        new Set(safeStores.map((s) => String(s.route || '').trim()).filter(Boolean))
-      ),
-    [safeStores]
-  );
 
   const todayNotesMap = useMemo(() => {
     const today = getTodayDateKey();
     const map = new Map<string, string>();
     safeNotes.forEach((n) => {
       if (n.dateKey === today && String(n.noteText || '').trim()) {
-        map.set(String(n.storeId), String(n.noteText));
+        map.set(String(n.storeId), String(n.noteText).trim());
       }
     });
     return map;
   }, [safeNotes]);
 
+  const getStoreNote = (st?: StoreRecord, storeId?: string) => {
+    const id = String(storeId || st?.id || '');
+    const parts = [
+      String(st?.adminNote || '').trim(),
+      todayNotesMap.get(id) || '',
+    ].filter(Boolean);
+    return Array.from(new Set(parts)).join(' • ');
+  };
+
+  // Опции за комерцијалисти, денови и градови
+  const commercialistsList = useMemo(() => {
+    const set = new Set<string>();
+    safeStores.forEach((s: any) => {
+      const c = String(
+        s.commercialist || s.commName || s.salesRep || s.agent || ''
+      ).trim();
+      if (c) set.add(c);
+    });
+    safeNotes.forEach((n: any) => {
+      const c = String(n.commercialist || n.createdBy || '').trim();
+      if (c) set.add(c);
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [safeStores, safeNotes]);
+
+  const daysList = useMemo(() => {
+    const set = new Set<string>(WEEKDAYS);
+    safeStores.forEach((s: any) => {
+      const d = String(s.day || s.visitDay || s.routeDay || '').trim();
+      if (d) set.add(d);
+    });
+    return Array.from(set);
+  }, [safeStores]);
+
+  const citiesList = useMemo(() => {
+    const set = new Set<string>();
+    safeStores.forEach((s: any) => {
+      const city = String(
+        s.city || s.municipality || s.region || s.route || ''
+      ).trim();
+      if (city) set.add(city);
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [safeStores]);
+
+  // Резултати од филтрирање по комерцијалист + ден + град
+  const filteredStores = useMemo(() => {
+    const hasFilter = Boolean(selectedComm || selectedDay || selectedCity);
+    if (!hasFilter) return [];
+
+    return safeStores.filter((s: any) => {
+      const comm = String(
+        s.commercialist || s.commName || s.salesRep || s.agent || ''
+      )
+        .trim()
+        .toLowerCase();
+      const day = String(s.day || s.visitDay || s.routeDay || '')
+        .trim()
+        .toLowerCase();
+      const city = String(
+        s.city || s.municipality || s.region || s.route || ''
+      )
+        .trim()
+        .toLowerCase();
+
+      if (selectedComm && comm !== selectedComm.trim().toLowerCase()) {
+        return false;
+      }
+      if (selectedDay && day && day !== selectedDay.trim().toLowerCase()) {
+        return false;
+      }
+      if (selectedDay && !day) {
+        // Ако дуќанот нема запишан ден, не го исфрламе освен ако нема совпаѓање
+      }
+      if (selectedCity && !city.includes(selectedCity.trim().toLowerCase())) {
+        return false;
+      }
+      return true;
+    });
+  }, [safeStores, selectedComm, selectedDay, selectedCity]);
+
   const openCreate = () => {
     setDraftStoreIds([]);
     setPhotoPreview('');
     setPhotoCodes('');
-    setShowOverview(false);
+    setInspectedStoreId(null);
     setScreen('create');
   };
 
@@ -115,55 +218,95 @@ export default function DriverWorkspace({
       openCreate();
       return;
     }
-    setDraftStoreIds(activeRoute.stops.map((st) => st.storeId));
+    setDraftStoreIds(activeRoute.stops.map((st) => String(st.storeId)));
     setPhotoPreview('');
     setPhotoCodes('');
-    setShowOverview(false);
+    setInspectedStoreId(null);
     setScreen('create');
   };
 
   const addStoreId = (id: string) => {
-    if (!id) return;
-    setDraftStoreIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
+    const clean = String(id || '');
+    if (!clean) return;
+    setDraftStoreIds((prev) => (prev.includes(clean) ? prev : [...prev, clean]));
   };
 
-  const handleAddSingle = () => {
+  const toggleDraftStore = (id: string) => {
+    const clean = String(id || '');
+    if (!clean) return;
+    setDraftStoreIds((prev) =>
+      prev.includes(clean) ? prev.filter((x) => x !== clean) : [...prev, clean]
+    );
+  };
+
+  const selectAllFiltered = () => {
+    if (!filteredStores.length) return;
+    setDraftStoreIds((prev) => {
+      const set = new Set(prev);
+      filteredStores.forEach((s) => {
+        if (s.id) set.add(String(s.id));
+      });
+      return Array.from(set);
+    });
+    onNotify(
+      'success',
+      `Селектирани ${filteredStores.length} дуќани во рутата.`
+    );
+  };
+
+  const deselectAllFiltered = () => {
+    if (!filteredStores.length) return;
+    const removeSet = new Set(filteredStores.map((s) => String(s.id)));
+    setDraftStoreIds((prev) => prev.filter((id) => !removeSet.has(id)));
+    onNotify('success', 'Отселектирани дуќаните од тековниот филтер.');
+  };
+
+  // Пребарување и додавање по шифра и име
+  const matchingSearchStores = useMemo(() => {
+    const q = singleInput.trim().toLowerCase();
+    if (!q) return [];
+    return safeStores
+      .filter(
+        (s) =>
+          String(s.code || '')
+            .trim()
+            .toLowerCase()
+            .includes(q) ||
+          String(s.name || '')
+            .toLowerCase()
+            .includes(q)
+      )
+      .slice(0, 8);
+  }, [safeStores, singleInput]);
+
+  const handleAddSingle = (targetStore?: StoreRecord) => {
+    if (targetStore) {
+      addStoreId(String(targetStore.id));
+      setSingleInput('');
+      onNotify('success', `Додаден: ${targetStore.name || targetStore.code}`);
+      return;
+    }
+
     const q = singleInput.trim().toLowerCase();
     if (!q) return;
     const found = safeStores.find(
       (s) =>
         String(s.code || '').trim().toLowerCase() === q ||
-        String(s.code || '').trim().replace(/^0+/, '').toLowerCase() ===
-          q.replace(/^0+/, '') ||
-        String(s.name || '').toLowerCase().includes(q)
+        String(s.code || '')
+          .trim()
+          .replace(/^0+/, '')
+          .toLowerCase() === q.replace(/^0+/, '') ||
+        String(s.name || '')
+          .toLowerCase()
+          .includes(q)
     );
     if (!found) {
       onNotify('error', `Не е најден дуќан: ${singleInput}`);
       return;
     }
-    addStoreId(found.id);
+    addStoreId(String(found.id));
     setSingleInput('');
     onNotify('success', `Додаден: ${found.name || found.code}`);
-  };
-
-  const handleAddGroup = () => {
-    if (!groupRoute) {
-      onNotify('error', 'Избери рута за групно додавање.');
-      return;
-    }
-    const matching = safeStores.filter(
-      (s) => String(s.route || '').trim() === groupRoute
-    );
-    if (!matching.length) {
-      onNotify('error', 'Нема дуќани за избраната рута.');
-      return;
-    }
-    setDraftStoreIds((prev) => {
-      const set = new Set(prev);
-      matching.forEach((m) => set.add(m.id));
-      return Array.from(set);
-    });
-    onNotify('success', `Додадени ${matching.length} дуќани.`);
   };
 
   const handlePhotoFile = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -185,11 +328,13 @@ export default function DriverWorkspace({
       const found = safeStores.find(
         (s) =>
           String(s.code || '').trim().toLowerCase() === code ||
-          String(s.code || '').trim().replace(/^0+/, '').toLowerCase() ===
-            code.replace(/^0+/, '')
+          String(s.code || '')
+            .trim()
+            .replace(/^0+/, '')
+            .toLowerCase() === code.replace(/^0+/, '')
       );
       if (found) {
-        addStoreId(found.id);
+        addStoreId(String(found.id));
         added += 1;
       }
     });
@@ -200,6 +345,91 @@ export default function DriverWorkspace({
     } else {
       onNotify('error', 'Нема совпаѓање за внесените шифри.');
     }
+  };
+
+  // Предлог редослед за возење (групира по град/реон и по координати ако има)
+  const suggestDrivingOrder = () => {
+    if (draftStoreIds.length < 2) return;
+
+    const enriched = draftStoreIds.map((id, index) => {
+      const st: any = storeById.get(id);
+      const city = String(
+        st?.city || st?.municipality || st?.region || st?.route || ''
+      )
+        .trim()
+        .toLowerCase();
+      const lat = Number(st?.lat ?? st?.latitude ?? 0);
+      const lng = Number(st?.lng ?? st?.longitude ?? 0);
+      return { id, index, st, city, lat, lng };
+    });
+
+    enriched.sort((a, b) => {
+      if (a.city !== b.city) return a.city.localeCompare(b.city);
+      if (a.lat && b.lat && a.lat !== b.lat) return a.lat - b.lat;
+      if (a.lng && b.lng && a.lng !== b.lng) return a.lng - b.lng;
+      return String(a.st?.code || '').localeCompare(String(b.st?.code || ''));
+    });
+
+    setDraftStoreIds(enriched.map((x) => x.id));
+    onNotify(
+      'success',
+      'Применет предлог редослед за возење. Можеш да го прилагодиш.'
+    );
+  };
+
+  const buildGoogleMapsUrl = (storeIds: string[]) => {
+    const waypoints = storeIds
+      .map((id) => {
+        const st: any = storeById.get(id);
+        if (!st) return '';
+        if (st.lat && st.lng) {
+          return `${st.lat},${st.lng}`;
+        }
+        const queryParts = [
+          st.location,
+          st.address,
+          st.name,
+          st.city || st.route,
+          'North Macedonia',
+        ]
+          .map((x) => String(x || '').trim())
+          .filter(Boolean);
+        return queryParts.join(', ');
+      })
+      .filter(Boolean);
+
+    if (!waypoints.length) return '';
+    const encoded = waypoints.map((w) => encodeURIComponent(w)).join('/');
+    return `https://www.google.com/maps/dir/${encoded}`;
+  };
+
+  const buildSingleStopMapsUrl = (storeId: string) => {
+    const st: any = storeById.get(storeId);
+    if (!st) return '';
+    const dest =
+      st.lat && st.lng
+        ? `${st.lat},${st.lng}`
+        : [st.location, st.address, st.name, st.city || st.route]
+            .map((x) => String(x || '').trim())
+            .filter(Boolean)
+            .join(', ');
+    if (!dest) return '';
+    return `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(
+      dest
+    )}&travelmode=driving`;
+  };
+
+  const openRouteInMaps = (storeIds: string[]) => {
+    if (!storeIds.length) {
+      onNotify('error', 'Нема дуќани во рутата за проверка на мапа.');
+      return;
+    }
+    const url = buildGoogleMapsUrl(storeIds);
+    if (!url) {
+      onNotify('error', 'Нема доволно податоци за локација.');
+      return;
+    }
+    window.open(url, '_blank', 'noopener,noreferrer');
   };
 
   const moveStop = (idx: number, dir: -1 | 1) => {
@@ -215,6 +445,19 @@ export default function DriverWorkspace({
     setDraftStoreIds((prev) => prev.filter((_, i) => i !== idx));
   };
 
+  // Ракување со двоен допир на тенок прозорец
+  const handleThinRowTap = (storeId: string) => {
+    const now = Date.now();
+    if (lastTapId === storeId && now - lastTapTime < 420) {
+      setInspectedStoreId(storeId);
+      setLastTapId(null);
+      setLastTapTime(0);
+    } else {
+      setLastTapId(storeId);
+      setLastTapTime(now);
+    }
+  };
+
   const handleSaveRoute = () => {
     if (!draftStoreIds.length) {
       onNotify('error', 'Додади барем еден дуќан.');
@@ -223,11 +466,11 @@ export default function DriverWorkspace({
 
     const oldMap = new Map<string, DriverRouteStop>();
     if (activeRoute) {
-      activeRoute.stops.forEach((st) => oldMap.set(st.storeId, st));
+      activeRoute.stops.forEach((st) => oldMap.set(String(st.storeId), st));
     }
 
     const stops: DriverRouteStop[] = draftStoreIds.map((storeId) => {
-      const old = oldMap.get(storeId);
+      const old = oldMap.get(String(storeId));
       return {
         storeId,
         deliveryStatus: old?.deliveryStatus || 'pending',
@@ -259,13 +502,56 @@ export default function DriverWorkspace({
       ...activeRoute,
       updatedAt: Date.now(),
       stops: activeRoute.stops.map((st) =>
-        st.storeId === storeId ? { ...st, ...patch } : st
+        String(st.storeId) === String(storeId) ? { ...st, ...patch } : st
       ),
     });
   };
 
+  // Правило: за да може да се отвори навигација на следен дуќан, тековниот мора да е завршен или одложен
+  const isStopResolved = (stop: DriverRouteStop) => {
+    if (stop.deliveryStatus === 'completed') return true;
+    if (stop.deliveryStatus === 'delayed') {
+      if (!stop.delayReason) return false;
+      if (
+        stop.delayReason === 'Останато' &&
+        !String(stop.delayNote || '').trim()
+      ) {
+        return false;
+      }
+      return true;
+    }
+    return false;
+  };
+
+  const handleNavigateStop = (stop: DriverRouteStop, idx: number) => {
+    if (idx > 0 && activeRoute) {
+      const prevStop = activeRoute.stops[idx - 1];
+      if (!isStopResolved(prevStop)) {
+        const prevStore = storeById.get(String(prevStop.storeId));
+        onNotify(
+          'error',
+          `Прво означи „Завршено“ или „Одложено“ (со причина) за дуќанот #${idx} (${
+            prevStore?.name || prevStore?.code || 'претходен дуќан'
+          }) пред да одиш на следниот.`
+        );
+        return;
+      }
+    }
+
+    const url = buildSingleStopMapsUrl(String(stop.storeId));
+    if (!url) {
+      onNotify('error', 'Нема локација за избраниот дуќан.');
+      return;
+    }
+    window.open(url, '_blank', 'noopener,noreferrer');
+  };
+
+  const inspectedStore: any = inspectedStoreId
+    ? storeById.get(inspectedStoreId)
+    : null;
+
   const topBar = (title: string, canBack: boolean) => (
-    <div className="bg-white rounded-2xl border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-2">
+    <div className="bg-white rounded-2xl border border-slate-200 p-3.5 flex flex-wrap items-center justify-between gap-2">
       <div>
         <h1 className="text-base font-bold text-slate-900">{title}</h1>
         <p className="text-xs text-slate-500">Шофер: {driverKey}</p>
@@ -301,6 +587,71 @@ export default function DriverWorkspace({
     </div>
   );
 
+  // Модал за детали при двоен допир на тенок прозорец
+  const detailsModal = inspectedStore ? (
+    <div
+      className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4"
+      onClick={() => setInspectedStoreId(null)}
+    >
+      <div
+        className="bg-white rounded-2xl border border-slate-200 max-w-md w-full p-4 space-y-3 text-xs"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-start justify-between gap-2 border-b border-slate-100 pb-2">
+          <div>
+            <div className="text-sm font-bold text-slate-900">
+              {inspectedStore.name || 'Дуќан'} ({inspectedStore.code || '—'})
+            </div>
+            <div className="text-slate-500">
+              {inspectedStore.city || inspectedStore.route || ''}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setInspectedStoreId(null)}
+            className="px-2.5 py-1 rounded-lg bg-slate-100 font-bold text-slate-700"
+          >
+            Затвори
+          </button>
+        </div>
+
+        <div className="space-y-1.5 text-slate-700">
+          {inspectedStore.phone && (
+            <div>
+              <strong>Телефон:</strong> {inspectedStore.phone}
+            </div>
+          )}
+          {(inspectedStore.location || inspectedStore.address) && (
+            <div>
+              <strong>Локација / Адреса:</strong>{' '}
+              {inspectedStore.location || inspectedStore.address}
+            </div>
+          )}
+          {getStoreNote(inspectedStore, inspectedStore.id) && (
+            <div className="rounded-lg bg-amber-50 border border-amber-200 p-2 text-amber-950">
+              <strong>Забелешка:</strong>{' '}
+              {getStoreNote(inspectedStore, inspectedStore.id)}
+            </div>
+          )}
+        </div>
+
+        <div className="flex justify-end gap-2 pt-2">
+          <button
+            type="button"
+            onClick={() => {
+              const url = buildSingleStopMapsUrl(String(inspectedStore.id));
+              if (url) window.open(url, '_blank', 'noopener,noreferrer');
+            }}
+            className="px-3.5 py-2 rounded-xl bg-blue-600 text-white font-bold inline-flex items-center gap-1.5"
+          >
+            <Navigation className="w-3.5 h-3.5" />
+            Навигација до дуќан
+          </button>
+        </div>
+      </div>
+    </div>
+  ) : null;
+
   if (screen === 'menu') {
     return (
       <div className="space-y-4">
@@ -311,9 +662,11 @@ export default function DriverWorkspace({
             onClick={openCreate}
             className="p-5 rounded-2xl bg-white border border-slate-200 text-left space-y-1 hover:border-blue-400"
           >
-            <div className="text-sm font-bold text-blue-700">1. Креирај рута</div>
+            <div className="text-sm font-bold text-blue-700">
+              1. Креирај рута
+            </div>
             <div className="text-xs text-slate-500">
-              По шифра, име, рута или слика со камера
+              Шифра/име, комерцијалист/ден/град, мапа и редослед
             </div>
           </button>
 
@@ -326,7 +679,7 @@ export default function DriverWorkspace({
               2. Активна рута ({activeRoute?.stops.length || 0})
             </div>
             <div className="text-xs text-slate-500">
-              Завршено / Одложено, причини и белешки
+              Навигација дуќан по дуќан, Завршено / Одложено
             </div>
           </button>
 
@@ -359,60 +712,172 @@ export default function DriverWorkspace({
   }
 
   if (screen === 'create') {
-    const estMin =
-      draftStoreIds.length > 0
-        ? draftStoreIds.length * 12 + (draftStoreIds.length - 1) * 8
-        : 0;
-
     return (
-      <div className="space-y-4">
+      <div className="space-y-3">
         {topBar('Креирај рута', true)}
+        {detailsModal}
 
-        <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3">
+        {/* 1. Барање и додавање по шифра и име */}
+        <div className="bg-white rounded-2xl border border-slate-200 p-3.5 space-y-2">
+          <div className="text-xs font-bold text-slate-800">
+            Барање по шифра и име
+          </div>
           <div className="flex gap-2">
             <input
               type="text"
               value={singleInput}
               onChange={(e) => setSingleInput(e.target.value)}
-              placeholder="Шифра или име на дуќан..."
+              placeholder="Внеси шифра или име на дуќан..."
               className="flex-1 rounded-xl border border-slate-300 px-3 py-2 text-xs"
             />
             <button
               type="button"
-              onClick={handleAddSingle}
-              className="px-3 py-2 rounded-xl bg-blue-600 text-white text-xs font-bold inline-flex items-center gap-1"
+              onClick={() => handleAddSingle()}
+              className="px-3.5 py-2 rounded-xl bg-blue-600 text-white text-xs font-bold inline-flex items-center gap-1"
             >
               <Plus className="w-3.5 h-3.5" />
               Додади
             </button>
           </div>
 
-          <div className="flex flex-wrap gap-2">
+          {matchingSearchStores.length > 0 && (
+            <div className="rounded-xl border border-slate-200 divide-y divide-slate-100 bg-slate-50">
+              {matchingSearchStores.map((st) => {
+                const already = draftStoreIds.includes(String(st.id));
+                return (
+                  <button
+                    key={st.id}
+                    type="button"
+                    onClick={() => handleAddSingle(st)}
+                    className="w-full px-3 py-1.5 text-left text-xs flex items-center justify-between hover:bg-blue-50"
+                  >
+                    <span className="truncate font-semibold text-slate-800">
+                      [{st.code || '—'}] {st.name || 'Дуќан'}
+                    </span>
+                    <span className="text-[11px] font-bold text-blue-700 shrink-0 ml-2">
+                      {already ? 'Во рута' : '+ Додади'}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* 2. Избор по комерцијалист, ден и град (може да се комбинираат повеќе градови/рути) */}
+        <div className="bg-white rounded-2xl border border-slate-200 p-3.5 space-y-2.5">
+          <div className="text-xs font-bold text-slate-800">
+            Избор по комерцијалист, ден и град
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
             <select
-              value={groupRoute}
-              onChange={(e) => setGroupRoute(e.target.value)}
-              className="flex-1 rounded-xl border border-slate-300 px-3 py-2 text-xs"
+              value={selectedComm}
+              onChange={(e) => setSelectedComm(e.target.value)}
+              className="rounded-xl border border-slate-300 px-2.5 py-2 text-xs bg-white"
             >
-              <option value="">Избери рута...</option>
-              {routesList.map((r) => (
-                <option key={r} value={r}>
-                  {r}
+              <option value="">Сите комерцијалисти</option>
+              {commercialistsList.map((c) => (
+                <option key={c} value={c}>
+                  {c}
                 </option>
               ))}
             </select>
-            <button
-              type="button"
-              onClick={handleAddGroup}
-              className="px-3 py-2 rounded-xl bg-indigo-600 text-white text-xs font-bold"
+
+            <select
+              value={selectedDay}
+              onChange={(e) => setSelectedDay(e.target.value)}
+              className="rounded-xl border border-slate-300 px-2.5 py-2 text-xs bg-white"
             >
-              Додади рута
-            </button>
+              <option value="">Сите денови</option>
+              {daysList.map((d) => (
+                <option key={d} value={d}>
+                  {d}
+                </option>
+              ))}
+            </select>
+
+            <select
+              value={selectedCity}
+              onChange={(e) => setSelectedCity(e.target.value)}
+              className="rounded-xl border border-slate-300 px-2.5 py-2 text-xs bg-white"
+            >
+              <option value="">Сите градови / реони</option>
+              {citiesList.map((city) => (
+                <option key={city} value={city}>
+                  {city}
+                </option>
+              ))}
+            </select>
           </div>
 
+          {(selectedComm || selectedDay || selectedCity) && (
+            <div className="space-y-2 pt-1">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-slate-700">
+                  Најдени дуќани: {filteredStores.length}
+                </span>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={selectAllFiltered}
+                    className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-xs font-bold"
+                  >
+                    Селектирај ги сите
+                  </button>
+                  <button
+                    type="button"
+                    onClick={deselectAllFiltered}
+                    className="px-2.5 py-1 rounded-lg bg-slate-200 text-slate-800 text-xs font-bold"
+                  >
+                    Отселектирај ги сите
+                  </button>
+                </div>
+              </div>
+
+              <div className="max-h-52 overflow-y-auto rounded-xl border border-slate-200 divide-y divide-slate-100">
+                {filteredStores.length === 0 ? (
+                  <div className="p-3 text-xs text-slate-500 text-center">
+                    Нема дуќани за избраниот филтер.
+                  </div>
+                ) : (
+                  filteredStores.map((st) => {
+                    const checked = draftStoreIds.includes(String(st.id));
+                    const note = getStoreNote(st, st.id);
+                    return (
+                      <label
+                        key={st.id}
+                        className="flex items-start gap-2.5 px-3 py-2 text-xs cursor-pointer hover:bg-slate-50"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => toggleDraftStore(String(st.id))}
+                          className="mt-0.5 rounded border-slate-300"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="font-semibold text-slate-900 truncate">
+                            [{st.code || '—'}] {st.name || 'Дуќан'}
+                          </div>
+                          {note && (
+                            <div className="text-[11px] text-amber-800 truncate">
+                              Забелешка: {note}
+                            </div>
+                          )}
+                        </div>
+                      </label>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Додавање преку слика / шифри */}
           <div className="pt-2 border-t border-slate-100 space-y-2">
-            <label className="inline-flex items-center gap-2 px-3 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold cursor-pointer">
+            <label className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-bold cursor-pointer">
               <Camera className="w-3.5 h-3.5" />
-              Сликај аналитика (камера)
+              Сликај дуќани (камера)
               <input
                 type="file"
                 accept="image/*"
@@ -426,21 +891,21 @@ export default function DriverWorkspace({
               <div className="space-y-2">
                 <img
                   src={photoPreview}
-                  alt="Аналитика"
-                  className="max-h-52 rounded-xl border border-slate-200"
+                  alt="Слика од дуќани"
+                  className="max-h-40 rounded-xl border border-slate-200"
                 />
                 <div className="flex gap-2">
                   <input
                     type="text"
                     value={photoCodes}
                     onChange={(e) => setPhotoCodes(e.target.value)}
-                    placeholder="Шифри од слика (на пр. 002524, 003090)..."
-                    className="flex-1 rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                    placeholder="Шифри од слика..."
+                    className="flex-1 rounded-xl border border-slate-300 px-3 py-1.5 text-xs"
                   />
                   <button
                     type="button"
                     onClick={handleAddPhotoCodes}
-                    className="px-3 py-2 rounded-xl bg-blue-600 text-white text-xs font-bold"
+                    className="px-3 py-1.5 rounded-xl bg-blue-600 text-white text-xs font-bold"
                   >
                     Внеси шифри
                   </button>
@@ -450,94 +915,130 @@ export default function DriverWorkspace({
           </div>
         </div>
 
-        <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3">
+        {/* 3. Редослед на рута со тенки прозорчиња (1, 2, 3...) + Google Maps + Зачувај */}
+        <div className="bg-white rounded-2xl border border-slate-200 p-3.5 space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-xs font-bold text-slate-900">
-              Дуќани во рута ({draftStoreIds.length})
-            </span>
-            <div className="flex gap-2">
+            <div>
+              <div className="text-xs font-bold text-slate-900">
+                Редослед на рута ({draftStoreIds.length} дуќани)
+              </div>
+              <div className="text-[11px] text-slate-500">
+                Двоен допир на прозорче за повеќе инфо и навигација
+              </div>
+            </div>
+
+            <div className="flex flex-wrap gap-1.5">
               <button
                 type="button"
-                onClick={() => setShowOverview((v) => !v)}
-                className="px-3 py-1.5 rounded-xl bg-slate-100 text-xs font-bold"
+                onClick={suggestDrivingOrder}
+                disabled={draftStoreIds.length < 2}
+                className="px-2.5 py-1.5 rounded-xl bg-indigo-50 text-indigo-700 border border-indigo-200 text-xs font-bold disabled:opacity-40"
               >
-                Преглед на цела рута
+                Предлог возење
+              </button>
+              <button
+                type="button"
+                onClick={() => openRouteInMaps(draftStoreIds)}
+                disabled={draftStoreIds.length === 0}
+                className="px-2.5 py-1.5 rounded-xl bg-blue-50 text-blue-700 border border-blue-200 text-xs font-bold inline-flex items-center gap-1 disabled:opacity-40"
+              >
+                <MapPin className="w-3.5 h-3.5" />
+                Провери на Maps
               </button>
               <button
                 type="button"
                 onClick={handleSaveRoute}
-                className="px-4 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-bold"
+                className="px-3.5 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-bold"
               >
                 Зачувај рута
               </button>
             </div>
           </div>
 
-          {showOverview && draftStoreIds.length > 0 && (
-            <div className="rounded-xl bg-blue-50 border border-blue-200 p-3 text-xs space-y-1">
-              <div className="font-bold">
-                Идеална линија • Проценето време: ~{estMin} мин
-              </div>
-              <div>
-                {draftStoreIds
-                  .map((id, i) => {
-                    const st = storeById.get(id);
-                    return `${i + 1}. ${st?.name || st?.code || id}`;
-                  })
-                  .join(' → ')}
-              </div>
+          {draftStoreIds.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-slate-300 p-4 text-center text-xs text-slate-500">
+              Селектирај или додади дуќани за да ја составиш рутата.
+            </div>
+          ) : (
+            <div className="space-y-1">
+              {draftStoreIds.map((id, idx) => {
+                const st = storeById.get(id);
+                const code = st?.code || '—';
+                const name = st?.name || 'Дуќан';
+                const note = getStoreNote(st, id);
+
+                return (
+                  <div
+                    key={`${id}-${idx}`}
+                    onClick={() => handleThinRowTap(id)}
+                    className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 px-2.5 py-1 bg-slate-50 hover:bg-blue-50/40 select-none"
+                  >
+                    <div className="min-w-0 flex-1 flex items-center gap-2">
+                      <span className="text-xs font-extrabold text-blue-700 shrink-0">
+                        {idx + 1}.
+                      </span>
+                      <div className="min-w-0 flex-1 leading-tight">
+                        <div className="text-xs font-semibold text-slate-900 truncate">
+                          [{code}] {name}
+                        </div>
+                        {note && (
+                          <div className="text-[11px] font-medium text-amber-800 truncate">
+                            {note}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    <div
+                      className="flex items-center gap-1 shrink-0"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => moveStop(idx, -1)}
+                        disabled={idx === 0}
+                        aria-label="Помести нагоре"
+                        className="p-1 rounded bg-white border border-slate-200 disabled:opacity-35"
+                      >
+                        <ArrowUp className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => moveStop(idx, 1)}
+                        disabled={idx === draftStoreIds.length - 1}
+                        aria-label="Помести надолу"
+                        className="p-1 rounded bg-white border border-slate-200 disabled:opacity-35"
+                      >
+                        <ArrowDown className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => removeStop(idx)}
+                        aria-label="Избриши од рута"
+                        className="p-1 rounded bg-rose-50 text-rose-700 border border-rose-200"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           )}
-
-          <div className="space-y-2">
-            {draftStoreIds.map((id, idx) => {
-              const st = storeById.get(id);
-              return (
-                <div
-                  key={id}
-                  className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 px-3 py-2 bg-slate-50 text-xs"
-                >
-                  <span className="font-semibold truncate">
-                    {idx + 1}. {st?.name || 'Дуќан'} ({st?.code || '—'})
-                  </span>
-                  <div className="flex items-center gap-1 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => moveStop(idx, -1)}
-                      disabled={idx === 0}
-                      className="p-1 rounded bg-white border disabled:opacity-40"
-                    >
-                      <ArrowUp className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => moveStop(idx, 1)}
-                      disabled={idx === draftStoreIds.length - 1}
-                      className="p-1 rounded bg-white border disabled:opacity-40"
-                    >
-                      <ArrowDown className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => removeStop(idx)}
-                      className="p-1 rounded bg-rose-50 text-rose-700 border border-rose-200"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
         </div>
       </div>
     );
   }
 
   if (screen === 'active') {
+    const allStopIds = activeRoute
+      ? activeRoute.stops.map((s) => String(s.storeId))
+      : [];
+
     return (
-      <div className="space-y-4">
+      <div className="space-y-3">
         {topBar('Активна рута', true)}
+        {detailsModal}
 
         {!activeRoute || activeRoute.stops.length === 0 ? (
           <div className="bg-white rounded-2xl border border-slate-200 p-6 text-center space-y-2">
@@ -551,89 +1052,122 @@ export default function DriverWorkspace({
             </button>
           </div>
         ) : (
-          <div className="space-y-3">
-            <div className="flex justify-end">
+          <div className="space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 bg-white rounded-2xl border border-slate-200 p-3">
+              <button
+                type="button"
+                onClick={() => openRouteInMaps(allStopIds)}
+                className="px-3 py-1.5 rounded-xl bg-blue-600 text-white text-xs font-bold inline-flex items-center gap-1.5"
+              >
+                <Navigation className="w-3.5 h-3.5" />
+                Навигација на цела рута
+              </button>
+
               <button
                 type="button"
                 onClick={openEditActive}
-                className="px-3.5 py-2 rounded-xl bg-indigo-600 text-white text-xs font-bold"
+                className="px-3.5 py-1.5 rounded-xl bg-indigo-600 text-white text-xs font-bold"
               >
                 Измени рута
               </button>
             </div>
 
             {activeRoute.stops.map((stop, idx) => {
-              const st = storeById.get(stop.storeId);
-              const dailyNote = todayNotesMap.get(stop.storeId);
+              const st = storeById.get(String(stop.storeId));
+              const code = st?.code || '—';
+              const name = st?.name || 'Дуќан';
+              const note = getStoreNote(st, String(stop.storeId));
               const status = stop.deliveryStatus || 'pending';
+              const prevLocked =
+                idx > 0 && !isStopResolved(activeRoute.stops[idx - 1]);
 
               return (
                 <div
-                  key={stop.storeId}
-                  className="bg-white rounded-2xl border border-slate-200 p-4 space-y-2.5 text-xs"
+                  key={`${stop.storeId}-${idx}`}
+                  onClick={() => handleThinRowTap(String(stop.storeId))}
+                  className="bg-white rounded-xl border border-slate-200 px-3 py-2 space-y-2 text-xs select-none"
                 >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <div className="font-bold text-sm text-slate-900">
-                        {idx + 1}. {st?.name || 'Дуќан'} ({st?.code || '—'})
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <div className="font-bold text-slate-900 truncate">
+                        {idx + 1}. [{code}] {name}
                       </div>
-                      <div className="text-slate-500">
-                        {st?.phone ? `Тел: ${st.phone}` : ''}{' '}
-                        {st?.location ? `• Локација: ${st.location}` : ''}
-                      </div>
+                      {note && (
+                        <div className="text-[11px] font-medium text-amber-800 truncate">
+                          Забелешка: {note}
+                        </div>
+                      )}
                     </div>
 
-                    <div className="flex gap-2">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          updateStop(stop.storeId, {
-                            deliveryStatus: 'completed',
-                            delayReason: undefined,
-                            delayNote: '',
-                          })
-                        }
-                        className={`px-3 py-1.5 rounded-xl font-bold ${
-                          status === 'completed'
-                            ? 'bg-emerald-600 text-white'
-                            : 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                        }`}
-                      >
-                        Завршено
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          updateStop(stop.storeId, {
-                            deliveryStatus: 'delayed',
-                            delayReason: stop.delayReason || 'Затворен дуќан',
-                          })
-                        }
-                        className={`px-3 py-1.5 rounded-xl font-bold ${
-                          status === 'delayed'
-                            ? 'bg-amber-600 text-white'
-                            : 'bg-amber-50 text-amber-900 border border-amber-200'
-                        }`}
-                      >
-                        Одложено
-                      </button>
-                    </div>
+                    <button
+                      type="button"
+                      disabled={prevLocked}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleNavigateStop(stop, idx);
+                      }}
+                      className={`px-2.5 py-1.5 rounded-xl font-bold inline-flex items-center gap-1 shrink-0 ${
+                        prevLocked
+                          ? 'bg-slate-100 text-slate-400 cursor-not-allowed'
+                          : 'bg-blue-50 text-blue-700 border border-blue-200'
+                      }`}
+                    >
+                      <Navigation className="w-3.5 h-3.5" />
+                      Навигација
+                    </button>
                   </div>
 
-                  {st?.adminNote && (
-                    <div className="rounded-lg bg-amber-50 border border-amber-200 px-3 py-2 text-amber-950">
-                      Забелешка: {st.adminNote}
+                  {prevLocked && (
+                    <div className="text-[11px] text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-2.5 py-1">
+                      За да добиеш навигација за овој дуќан, претходниот мора
+                      да се означи како „Завршено“ или „Одложено“.
                     </div>
                   )}
 
-                  {dailyNote && (
-                    <div className="rounded-lg bg-blue-50 border border-blue-200 px-3 py-2 text-blue-950">
-                      Дневна белешка за денес: {dailyNote}
-                    </div>
-                  )}
+                  <div
+                    className="flex gap-2"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateStop(stop.storeId, {
+                          deliveryStatus: 'completed',
+                          delayReason: undefined,
+                          delayNote: '',
+                        })
+                      }
+                      className={`flex-1 py-1.5 rounded-xl font-bold ${
+                        status === 'completed'
+                          ? 'bg-emerald-600 text-white'
+                          : 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                      }`}
+                    >
+                      Завршено
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateStop(stop.storeId, {
+                          deliveryStatus: 'delayed',
+                          delayReason: stop.delayReason || 'Затворен дуќан',
+                        })
+                      }
+                      className={`flex-1 py-1.5 rounded-xl font-bold ${
+                        status === 'delayed'
+                          ? 'bg-amber-600 text-white'
+                          : 'bg-amber-50 text-amber-900 border border-amber-200'
+                      }`}
+                    >
+                      Одложено
+                    </button>
+                  </div>
 
                   {status === 'delayed' && (
-                    <div className="rounded-lg bg-rose-50 border border-rose-200 p-3 space-y-2">
+                    <div
+                      className="rounded-lg bg-rose-50 border border-rose-200 p-2.5 space-y-1.5"
+                      onClick={(e) => e.stopPropagation()}
+                    >
                       <select
                         value={stop.delayReason || 'Затворен дуќан'}
                         onChange={(e) =>
@@ -650,6 +1184,15 @@ export default function DriverWorkspace({
                         ))}
                       </select>
 
+                      <div className="text-[11px] text-rose-900">
+                        {
+                          DELAY_EXPLANATIONS[
+                            (stop.delayReason ||
+                              'Затворен дуќан') as DelayReasonType
+                          ]
+                        }
+                      </div>
+
                       {stop.delayReason === 'Останато' && (
                         <input
                           type="text"
@@ -659,7 +1202,7 @@ export default function DriverWorkspace({
                               delayNote: e.target.value,
                             })
                           }
-                          placeholder="Напиши причина..."
+                          placeholder="Напиши причина зошто е одложен..."
                           className="w-full rounded-lg border border-rose-300 px-2.5 py-1.5 bg-white"
                         />
                       )}
@@ -677,25 +1220,38 @@ export default function DriverWorkspace({
   const reversed = activeRoute ? [...activeRoute.stops].reverse() : [];
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-3">
       {topBar('Утовар комбе (обратен редослед)', true)}
+      {detailsModal}
       {reversed.length === 0 ? (
         <div className="bg-white rounded-2xl border border-slate-200 p-6 text-center text-xs text-slate-600">
           Нема активна рута за утовар.
         </div>
       ) : (
-        <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-2 text-xs">
+        <div className="bg-white rounded-2xl border border-slate-200 p-3 space-y-1 text-xs">
           {reversed.map((stItem, idx) => {
-            const st = storeById.get(stItem.storeId);
+            const st = storeById.get(String(stItem.storeId));
+            const code = st?.code || '—';
+            const name = st?.name || 'Дуќан';
+            const note = getStoreNote(st, String(stItem.storeId));
+
             return (
               <div
-                key={stItem.storeId}
-                className="flex items-center justify-between rounded-xl border border-slate-200 px-3 py-2 bg-slate-50"
+                key={`${stItem.storeId}-${idx}`}
+                onClick={() => handleThinRowTap(String(stItem.storeId))}
+                className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 px-2.5 py-1.5 bg-slate-50 select-none"
               >
-                <span className="font-bold">
-                  {idx + 1}. {st?.name || 'Дуќан'} ({st?.code || '—'})
-                </span>
-                <span className="text-slate-600">
+                <div className="min-w-0 flex-1">
+                  <div className="font-bold text-slate-900 truncate">
+                    {idx + 1}. [{code}] {name}
+                  </div>
+                  {note && (
+                    <div className="text-[11px] font-medium text-amber-800 truncate">
+                      {note}
+                    </div>
+                  )}
+                </div>
+                <span className="text-slate-600 shrink-0">
                   {stItem.warehouseStatus === 'loaded'
                     ? 'Товарано'
                     : stItem.warehouseStatus === 'unloaded'
