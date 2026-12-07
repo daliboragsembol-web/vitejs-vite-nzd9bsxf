@@ -1,3 +1,4 @@
+TypeScript
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import {
   Camera,
@@ -92,9 +93,27 @@ function extractCoordsOrQueryFromMapsUrl(rawUrl: string): string {
   return '';
 }
 
+function parsePairFromText(text: string): { lat: number; lng: number } | null {
+  const pairMatch = text.match(
+    /(-?\d{1,2}(?:\.\d+)?)\s*,\s*(-?\d{1,3}(?:\.\d+)?)/
+  );
+  if (!pairMatch) return null;
+  const lat = Number(pairMatch[1]);
+  const lng = Number(pairMatch[2]);
+  if (
+    Number.isFinite(lat) &&
+    Number.isFinite(lng) &&
+    Math.abs(lat) <= 90 &&
+    Math.abs(lng) <= 180
+  ) {
+    return { lat, lng };
+  }
+  return null;
+}
+
 function parseLatLng(st: any): { lat: number; lng: number } | null {
-  const rawLat = Number(st?.lat ?? st?.latitude);
-  const rawLng = Number(st?.lng ?? st?.longitude);
+  const rawLat = Number(st?.lat ?? st?.latitude ?? st?.y);
+  const rawLng = Number(st?.lng ?? st?.longitude ?? st?.x);
   if (
     Number.isFinite(rawLat) &&
     Number.isFinite(rawLng) &&
@@ -105,24 +124,22 @@ function parseLatLng(st: any): { lat: number; lng: number } | null {
     return { lat: rawLat, lng: rawLng };
   }
 
-  const loc = String(st?.location || '').trim();
-  if (!loc) return null;
+  const candidateFields = [
+    String(st?.location || '').trim(),
+    String(st?.coords || '').trim(),
+    String(st?.coordinates || '').trim(),
+    String(st?.mapsUrl || '').trim(),
+    String(st?.address || '').trim(),
+  ].filter(Boolean);
 
-  const extracted = extractCoordsOrQueryFromMapsUrl(loc);
-  const candidate = extracted || loc;
-  const pairMatch = candidate.match(/(-?\d{1,2}\.\d+)\s*,\s*(-?\d{1,3}\.\d+)/);
-  if (pairMatch) {
-    const lat = Number(pairMatch[1]);
-    const lng = Number(pairMatch[2]);
-    if (
-      Number.isFinite(lat) &&
-      Number.isFinite(lng) &&
-      Math.abs(lat) <= 90 &&
-      Math.abs(lng) <= 180
-    ) {
-      return { lat, lng };
-    }
+  for (const field of candidateFields) {
+    const extracted = field.startsWith('http')
+      ? extractCoordsOrQueryFromMapsUrl(field)
+      : field;
+    const parsed = parsePairFromText(extracted || field);
+    if (parsed) return parsed;
   }
+
   return null;
 }
 
@@ -560,8 +577,9 @@ export default function DriverWorkspace({
       )
         .trim()
         .toLowerCase();
-      const lat = Number(st?.lat ?? st?.latitude ?? 0);
-      const lng = Number(st?.lng ?? st?.longitude ?? 0);
+      const coords = parseLatLng(st);
+      const lat = coords?.lat || 0;
+      const lng = coords?.lng || 0;
       return { id, index, st, city, lat, lng };
     });
 
@@ -905,9 +923,9 @@ export default function DriverWorkspace({
           if (!pt.coords) return;
           const badge = L.divIcon({
             className: 'custom-route-pin',
-            html: `<div style="background:#1d4ed8;color:#fff;font-weight:800;font-size:13px;width:28px;height:28px;border-radius:9999px;display:flex;align-items:center;justify-content:center;border:2px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,0.35);">${pt.index}</div>`,
-            iconSize: [28, 28],
-            iconAnchor: [14, 14],
+            html: `<div style="background:#1d4ed8;color:#fff;font-weight:800;font-size:13px;width:30px;height:30px;border-radius:9999px;display:flex;align-items:center;justify-content:center;border:2px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,0.35);">${pt.index}</div>`,
+            iconSize: [30, 30],
+            iconAnchor: [15, 15],
           });
 
           L.marker([pt.coords.lat, pt.coords.lng], { icon: badge })
@@ -921,15 +939,19 @@ export default function DriverWorkspace({
           const polyline = L.polyline(validCoords, {
             color: '#2563eb',
             weight: 4,
-            opacity: 0.85,
+            opacity: 0.9,
           }).addTo(map);
-          map.fitBounds(polyline.getBounds(), { padding: [30, 30] });
+          map.fitBounds(polyline.getBounds(), { padding: [32, 32] });
         } else {
           map.setView(validCoords[0], 15);
         }
+
+        setTimeout(() => {
+          map.invalidateSize();
+        }, 120);
       })
       .catch(() => {
-        // Ако нема пристап до Leaflet, ќе остане чистиот список со редослед на точки
+        // Ако нема пристап до Leaflet, останува редоследот на точки
       });
 
     return () => {
