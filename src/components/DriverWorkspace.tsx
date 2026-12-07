@@ -91,16 +91,13 @@ export default function DriverWorkspace({
   const [draftStoreIds, setDraftStoreIds] = useState<string[]>([]);
   const [singleInput, setSingleInput] = useState('');
 
-  // Филтри за избор по комерцијалист, ден и град
   const [selectedComm, setSelectedComm] = useState('');
   const [selectedDay, setSelectedDay] = useState('');
   const [selectedCity, setSelectedCity] = useState('');
 
-  // Сликање / шифри
   const [photoPreview, setPhotoPreview] = useState('');
   const [photoCodes, setPhotoCodes] = useState('');
 
-  // Модал / прозорче со детали при двоен допир на тенок прозорец
   const [inspectedStoreId, setInspectedStoreId] = useState<string | null>(null);
   const [lastTapId, setLastTapId] = useState<string | null>(null);
   const [lastTapTime, setLastTapTime] = useState<number>(0);
@@ -127,13 +124,12 @@ export default function DriverWorkspace({
   const getStoreNote = (st?: StoreRecord, storeId?: string) => {
     const id = String(storeId || st?.id || '');
     const parts = [
-      String(st?.adminNote || '').trim(),
+      String((st as any)?.adminNote || '').trim(),
       todayNotesMap.get(id) || '',
     ].filter(Boolean);
     return Array.from(new Set(parts)).join(' • ');
   };
 
-  // Опции за комерцијалисти, денови и градови
   const commercialistsList = useMemo(() => {
     const set = new Set<string>();
     safeStores.forEach((s: any) => {
@@ -169,7 +165,6 @@ export default function DriverWorkspace({
     return Array.from(set).sort((a, b) => a.localeCompare(b));
   }, [safeStores]);
 
-  // Резултати од филтрирање по комерцијалист + ден + град
   const filteredStores = useMemo(() => {
     const hasFilter = Boolean(selectedComm || selectedDay || selectedCity);
     if (!hasFilter) return [];
@@ -194,9 +189,6 @@ export default function DriverWorkspace({
       }
       if (selectedDay && day && day !== selectedDay.trim().toLowerCase()) {
         return false;
-      }
-      if (selectedDay && !day) {
-        // Ако дуќанот нема запишан ден, не го исфрламе освен ако нема совпаѓање
       }
       if (selectedCity && !city.includes(selectedCity.trim().toLowerCase())) {
         return false;
@@ -261,7 +253,6 @@ export default function DriverWorkspace({
     onNotify('success', 'Отселектирани дуќаните од тековниот филтер.');
   };
 
-  // Пребарување и додавање по шифра и име
   const matchingSearchStores = useMemo(() => {
     const q = singleInput.trim().toLowerCase();
     if (!q) return [];
@@ -347,7 +338,6 @@ export default function DriverWorkspace({
     }
   };
 
-  // Предлог редослед за возење (групира по град/реон и по координати ако има)
   const suggestDrivingOrder = () => {
     if (draftStoreIds.length < 2) return;
 
@@ -377,46 +367,68 @@ export default function DriverWorkspace({
     );
   };
 
-  const buildGoogleMapsUrl = (storeIds: string[]) => {
-    const waypoints = storeIds
-      .map((id) => {
-        const st: any = storeById.get(id);
-        if (!st) return '';
-        if (st.lat && st.lng) {
-          return `${st.lat},${st.lng}`;
-        }
-        const queryParts = [
-          st.location,
-          st.address,
-          st.name,
-          st.city || st.route,
-          'North Macedonia',
-        ]
-          .map((x) => String(x || '').trim())
-          .filter(Boolean);
-        return queryParts.join(', ');
-      })
+  const getStoreTargetString = (storeId: string): string => {
+    const st: any = storeById.get(String(storeId));
+    if (!st) return '';
+    if (st.lat && st.lng) {
+      return `${st.lat},${st.lng}`;
+    }
+    const loc = String(st.location || '').trim();
+    if (loc) {
+      if (loc.includes('google.com/maps') || loc.includes('goo.gl/maps')) {
+        return loc;
+      }
+      return loc;
+    }
+    const parts = [
+      st.address,
+      st.name,
+      st.city || st.route,
+      'Северна Македонија',
+    ]
+      .map((x) => String(x || '').trim())
       .filter(Boolean);
-
-    if (!waypoints.length) return '';
-    const encoded = waypoints.map((w) => encodeURIComponent(w)).join('/');
-    return `https://www.google.com/maps/dir/${encoded}`;
+    return parts.join(', ');
   };
 
-  const buildSingleStopMapsUrl = (storeId: string) => {
-    const st: any = storeById.get(storeId);
-    if (!st) return '';
-    const dest =
-      st.lat && st.lng
-        ? `${st.lat},${st.lng}`
-        : [st.location, st.address, st.name, st.city || st.route]
-            .map((x) => String(x || '').trim())
-            .filter(Boolean)
-            .join(', ');
-    if (!dest) return '';
+  const buildSingleStopMapsUrl = (storeId: string): string => {
+    const st: any = storeById.get(String(storeId));
+    const loc = String(st?.location || '').trim();
+    if (loc.startsWith('http://') || loc.startsWith('https://')) {
+      return loc;
+    }
+    const target = getStoreTargetString(storeId);
+    if (!target) return '';
     return `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(
-      dest
+      target
     )}&travelmode=driving`;
+  };
+
+  const buildFullRouteMapsUrl = (storeIds: string[]): string => {
+    const targets = storeIds
+      .map((id) => getStoreTargetString(id))
+      .filter((t) => t && !t.startsWith('http'));
+
+    if (!targets.length) return '';
+    if (targets.length === 1) {
+      return `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(
+        targets[0]
+      )}&travelmode=driving`;
+    }
+
+    const destination = targets[targets.length - 1];
+    const waypoints = targets.slice(0, -1).join('|');
+    return `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(
+      destination
+    )}&waypoints=${encodeURIComponent(waypoints)}&travelmode=driving`;
+  };
+
+  const launchExternalUrl = (url: string) => {
+    if (!url) return;
+    const win = window.open(url, '_blank', 'noopener,noreferrer');
+    if (!win) {
+      window.location.href = url;
+    }
   };
 
   const openRouteInMaps = (storeIds: string[]) => {
@@ -424,12 +436,12 @@ export default function DriverWorkspace({
       onNotify('error', 'Нема дуќани во рутата за проверка на мапа.');
       return;
     }
-    const url = buildGoogleMapsUrl(storeIds);
+    const url = buildFullRouteMapsUrl(storeIds);
     if (!url) {
       onNotify('error', 'Нема доволно податоци за локација.');
       return;
     }
-    window.open(url, '_blank', 'noopener,noreferrer');
+    launchExternalUrl(url);
   };
 
   const moveStop = (idx: number, dir: -1 | 1) => {
@@ -445,7 +457,6 @@ export default function DriverWorkspace({
     setDraftStoreIds((prev) => prev.filter((_, i) => i !== idx));
   };
 
-  // Ракување со двоен допир на тенок прозорец
   const handleThinRowTap = (storeId: string) => {
     const now = Date.now();
     if (lastTapId === storeId && now - lastTapTime < 420) {
@@ -507,7 +518,6 @@ export default function DriverWorkspace({
     });
   };
 
-  // Правило: за да може да се отвори навигација на следен дуќан, тековниот мора да е завршен или одложен
   const isStopResolved = (stop: DriverRouteStop) => {
     if (stop.deliveryStatus === 'completed') return true;
     if (stop.deliveryStatus === 'delayed') {
@@ -543,7 +553,7 @@ export default function DriverWorkspace({
       onNotify('error', 'Нема локација за избраниот дуќан.');
       return;
     }
-    window.open(url, '_blank', 'noopener,noreferrer');
+    launchExternalUrl(url);
   };
 
   const inspectedStore: any = inspectedStoreId
@@ -587,7 +597,6 @@ export default function DriverWorkspace({
     </div>
   );
 
-  // Модал за детали при двоен допир на тенок прозорец
   const detailsModal = inspectedStore ? (
     <div
       className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4"
@@ -640,7 +649,11 @@ export default function DriverWorkspace({
             type="button"
             onClick={() => {
               const url = buildSingleStopMapsUrl(String(inspectedStore.id));
-              if (url) window.open(url, '_blank', 'noopener,noreferrer');
+              if (!url) {
+                onNotify('error', 'Нема локација за избраниот дуќан.');
+                return;
+              }
+              launchExternalUrl(url);
             }}
             className="px-3.5 py-2 rounded-xl bg-blue-600 text-white font-bold inline-flex items-center gap-1.5"
           >
@@ -717,7 +730,6 @@ export default function DriverWorkspace({
         {topBar('Креирај рута', true)}
         {detailsModal}
 
-        {/* 1. Барање и додавање по шифра и име */}
         <div className="bg-white rounded-2xl border border-slate-200 p-3.5 space-y-2">
           <div className="text-xs font-bold text-slate-800">
             Барање по шифра и име
@@ -764,7 +776,6 @@ export default function DriverWorkspace({
           )}
         </div>
 
-        {/* 2. Избор по комерцијалист, ден и град (може да се комбинираат повеќе градови/рути) */}
         <div className="bg-white rounded-2xl border border-slate-200 p-3.5 space-y-2.5">
           <div className="text-xs font-bold text-slate-800">
             Избор по комерцијалист, ден и град
@@ -873,7 +884,6 @@ export default function DriverWorkspace({
             </div>
           )}
 
-          {/* Додавање преку слика / шифри */}
           <div className="pt-2 border-t border-slate-100 space-y-2">
             <label className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-bold cursor-pointer">
               <Camera className="w-3.5 h-3.5" />
@@ -915,7 +925,6 @@ export default function DriverWorkspace({
           </div>
         </div>
 
-        {/* 3. Редослед на рута со тенки прозорчиња (1, 2, 3...) + Google Maps + Зачувај */}
         <div className="bg-white rounded-2xl border border-slate-200 p-3.5 space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
