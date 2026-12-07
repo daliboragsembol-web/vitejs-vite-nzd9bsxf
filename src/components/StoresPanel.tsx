@@ -14,7 +14,7 @@ import {
   AlertTriangle,
 } from 'lucide-react';
 import type { StoreRecord, NewStoreInput } from '../types/store';
-import type { AppUser } from '../App';
+import type { AppUser, UserRole } from '../App';
 export type { StoreRecord, NewStoreInput };
 import StoreCsvImport from './StoreCsvImport';
 
@@ -31,6 +31,12 @@ interface StoresPanelProps {
   onDeleteUser: (userId: string) => void;
   onLogout: () => void;
   onNotify: (type: 'success' | 'error', text: string) => void;
+}
+
+function getRoleLabel(role: UserRole): string {
+  if (role === 'driver') return 'Шофер';
+  if (role === 'warehouse') return 'Магацин';
+  return 'Комерцијалист';
 }
 
 function buildMapsHref(location: string): string {
@@ -204,11 +210,9 @@ export default function StoresPanel({
   const [bulkRoute, setBulkRoute] = useState('');
   const [bulkDay, setBulkDay] = useState('');
 
-  const [userName, setUserName] = useState('');
-  const [userRole, setUserRole] = useState<'commercialist' | 'driver'>(
-    'commercialist'
-  );
-  const [userRegionOrNote, setUserRegionOrNote] = useState('');
+  const [userUsername, setUserUsername] = useState('');
+  const [userPassword, setUserPassword] = useState('');
+  const [userRole, setUserRole] = useState<UserRole>('driver');
 
   const [driverRoute, setDriverRoute] = useState('ALL');
   const [driverDay, setDriverDay] = useState('ALL');
@@ -331,19 +335,29 @@ export default function StoresPanel({
 
   const handleCreateUser = (e: React.FormEvent) => {
     e.preventDefault();
-    const trimmedName = userName.trim();
-    if (!trimmedName) {
-      onNotify('error', 'Внеси име на корисник.');
+    const trimmedUsername = userUsername.trim();
+    const trimmedPassword = userPassword.trim();
+
+    if (!trimmedUsername) {
+      onNotify('error', 'Внеси корисничко име (user).');
       return;
     }
+    if (!trimmedPassword) {
+      onNotify('error', 'Внеси лозинка (pass).');
+      return;
+    }
+
     onAddUser({
-      name: trimmedName,
+      username: trimmedUsername,
+      password: trimmedPassword,
       role: userRole,
-      regionOrNote: userRegionOrNote.trim(),
     });
-    setUserName('');
-    setUserRegionOrNote('');
-    onNotify('success', `Додаден е корисник: ${trimmedName}.`);
+    setUserUsername('');
+    setUserPassword('');
+    onNotify(
+      'success',
+      `Креиран е корисник: ${trimmedUsername} (${getRoleLabel(userRole)}).`
+    );
   };
 
   const renderBackButton = () => (
@@ -424,7 +438,7 @@ export default function StoresPanel({
               Внесување корисници
             </div>
             <div className="text-xs text-slate-500">
-              Комерцијалисти и возачи ({users.length})
+              Шофери, комерцијалисти и магацин ({users.length})
             </div>
           </button>
 
@@ -481,7 +495,7 @@ export default function StoresPanel({
 
         <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 space-y-4">
           <h3 className="text-base font-bold text-slate-900">
-            Внесување корисници (комерцијалисти и возачи)
+            Креирање корисници (Шофер / Комерцијалист / Магацин)
           </h3>
 
           <form
@@ -490,67 +504,71 @@ export default function StoresPanel({
           >
             <input
               type="text"
-              value={userName}
-              onChange={(e) => setUserName(e.target.value)}
-              placeholder="Име и презиме / корисник"
+              value={userUsername}
+              onChange={(e) => setUserUsername(e.target.value)}
+              placeholder="Корисничко име (user)"
+              className="rounded-xl border border-slate-300 px-3 py-2 text-sm bg-slate-50"
+            />
+            <input
+              type="text"
+              value={userPassword}
+              onChange={(e) => setUserPassword(e.target.value)}
+              placeholder="Лозинка (pass)"
               className="rounded-xl border border-slate-300 px-3 py-2 text-sm bg-slate-50"
             />
             <select
               value={userRole}
-              onChange={(e) =>
-                setUserRole(e.target.value as 'commercialist' | 'driver')
-              }
+              onChange={(e) => setUserRole(e.target.value as UserRole)}
               className="rounded-xl border border-slate-300 px-3 py-2 text-sm bg-slate-50"
             >
+              <option value="driver">Шофер</option>
               <option value="commercialist">Комерцијалист</option>
-              <option value="driver">Возач</option>
+              <option value="warehouse">Магацин</option>
             </select>
-            <input
-              type="text"
-              value={userRegionOrNote}
-              onChange={(e) => setUserRegionOrNote(e.target.value)}
-              placeholder="Реон / возило / напомена"
-              className="rounded-xl border border-slate-300 px-3 py-2 text-sm bg-slate-50"
-            />
             <button
               type="submit"
               className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold"
             >
-              Додади корисник
+              Креирај корисник
             </button>
           </form>
 
           {users.length === 0 ? (
             <p className="text-sm text-slate-500 py-4 text-center">
-              Нема додадени корисници.
+              Нема креирани корисници.
             </p>
           ) : (
             <div className="space-y-2">
-              {users.map((u) => (
-                <div
-                  key={u.id}
-                  className="flex items-center justify-between gap-2 border border-slate-200 rounded-xl px-4 py-2.5 bg-slate-50/70 text-sm"
-                >
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-bold text-slate-900">{u.name}</span>
-                    <span className="px-2 py-0.5 rounded-md bg-indigo-100 text-indigo-800 text-xs font-semibold">
-                      {u.role === 'driver' ? 'Возач' : 'Комерцијалист'}
-                    </span>
-                    {u.regionOrNote && (
-                      <span className="text-xs text-slate-600">
-                        — {u.regionOrNote}
-                      </span>
-                    )}
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => onDeleteUser(u.id)}
-                    className="px-2.5 py-1 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 text-xs font-semibold"
+              {users.map((u) => {
+                const displayUser = u.username || u.name || 'Корисник';
+                return (
+                  <div
+                    key={u.id}
+                    className="flex flex-wrap items-center justify-between gap-2 border border-slate-200 rounded-xl px-4 py-2.5 bg-slate-50/70 text-sm"
                   >
-                    Избриши
-                  </button>
-                </div>
-              ))}
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-bold text-slate-900">
+                        {displayUser}
+                      </span>
+                      <span className="px-2 py-0.5 rounded-md bg-indigo-100 text-indigo-800 text-xs font-semibold">
+                        {getRoleLabel(u.role)}
+                      </span>
+                      {u.password && (
+                        <span className="px-2 py-0.5 rounded-md bg-amber-100 text-amber-900 text-xs font-semibold">
+                          pass: {u.password}
+                        </span>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => onDeleteUser(u.id)}
+                      className="px-2.5 py-1 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 text-xs font-semibold"
+                    >
+                      Избриши
+                    </button>
+                  </div>
+                );
+              })}
             </div>
           )}
         </div>
