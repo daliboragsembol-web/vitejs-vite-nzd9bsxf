@@ -9,6 +9,7 @@ import {
   RefreshCw,
   Navigation,
   MapPin,
+  CheckCircle2,
 } from 'lucide-react';
 import type { StoreRecord } from '../types/store';
 import type {
@@ -60,6 +61,36 @@ const WEEKDAYS = [
   'Недела',
 ];
 
+function extractCoordsOrQueryFromMapsUrl(rawUrl: string): string {
+  const url = rawUrl.trim();
+  if (!url) return '';
+
+  // Бара координати во формат @41.9981,21.4254 или ?q=41.9981,21.4254 или !3d41.9981!4d21.4254
+  const atMatch = url.match(/@(-?\d+\.\d+),(-?\d+\.\d+)/);
+  if (atMatch) return `${atMatch[1]},${atMatch[2]}`;
+
+  const dMatch = url.match(/!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/);
+  if (dMatch) return `${dMatch[1]},${dMatch[2]}`;
+
+  try {
+    const parsed = new URL(url);
+    const qParam =
+      parsed.searchParams.get('q') ||
+      parsed.searchParams.get('query') ||
+      parsed.searchParams.get('destination');
+    if (qParam) return qParam.trim();
+
+    const placeMatch = parsed.pathname.match(/\/place\/([^/]+)/);
+    if (placeMatch && placeMatch[1]) {
+      return decodeURIComponent(placeMatch[1].replace(/\+/g, ' ')).trim();
+    }
+  } catch {
+    // Игнорирај невалиден URL
+  }
+
+  return '';
+}
+
 export default function DriverWorkspace({
   user,
   stores,
@@ -82,7 +113,9 @@ export default function DriverWorkspace({
     const mine = safeRoutes.filter(
       (r) =>
         String(r.driverUsername || '').trim().toLowerCase() ===
-          driverKey.toLowerCase() && Array.isArray(r.stops)
+          driverKey.toLowerCase() &&
+        Array.isArray(r.stops) &&
+        r.isActive !== false
     );
     return mine.find((r) => r.isActive) || mine[0] || null;
   }, [safeRoutes, driverKey]);
@@ -367,24 +400,29 @@ export default function DriverWorkspace({
     );
   };
 
-  const getStoreTargetString = (storeId: string): string => {
+  const getStoreWaypointString = (storeId: string): string => {
     const st: any = storeById.get(String(storeId));
     if (!st) return '';
+
     if (st.lat && st.lng) {
       return `${st.lat},${st.lng}`;
     }
+
     const loc = String(st.location || '').trim();
     if (loc) {
-      if (loc.includes('google.com/maps') || loc.includes('goo.gl/maps')) {
+      if (loc.startsWith('http://') || loc.startsWith('https://')) {
+        const extracted = extractCoordsOrQueryFromMapsUrl(loc);
+        if (extracted) return extracted;
+      } else {
         return loc;
       }
-      return loc;
     }
+
     const parts = [
       st.address,
       st.name,
       st.city || st.route,
-      'Северна Македонија',
+      'North Macedonia',
     ]
       .map((x) => String(x || '').trim())
       .filter(Boolean);
@@ -397,7 +435,7 @@ export default function DriverWorkspace({
     if (loc.startsWith('http://') || loc.startsWith('https://')) {
       return loc;
     }
-    const target = getStoreTargetString(storeId);
+    const target = getStoreWaypointString(storeId);
     if (!target) return '';
     return `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(
       target
@@ -406,8 +444,8 @@ export default function DriverWorkspace({
 
   const buildFullRouteMapsUrl = (storeIds: string[]): string => {
     const targets = storeIds
-      .map((id) => getStoreTargetString(id))
-      .filter((t) => t && !t.startsWith('http'));
+      .map((id) => getStoreWaypointString(id))
+      .filter(Boolean);
 
     if (!targets.length) return '';
     if (targets.length === 1) {
@@ -416,8 +454,10 @@ export default function DriverWorkspace({
       )}&travelmode=driving`;
     }
 
-    const destination = targets[targets.length - 1];
-    const waypoints = targets.slice(0, -1).join('|');
+    // Google Maps URL API поддржува најмногу 9 попатни точки + крајна дестинација
+    const limited = targets.slice(0, 10);
+    const destination = limited[limited.length - 1];
+    const waypoints = limited.slice(0, -1).join('|');
     return `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(
       destination
     )}&waypoints=${encodeURIComponent(waypoints)}&travelmode=driving`;
@@ -440,6 +480,12 @@ export default function DriverWorkspace({
     if (!url) {
       onNotify('error', 'Нема доволно податоци за локација.');
       return;
+    }
+    if (storeIds.length > 10) {
+      onNotify(
+        'success',
+        'Google Maps прикажува до 10 станици одеднаш — отворени се првите 10.'
+      );
     }
     launchExternalUrl(url);
   };
@@ -505,6 +551,29 @@ export default function DriverWorkspace({
     });
     onNotify('success', 'Рутата е зачувана.');
     setScreen('active');
+  };
+
+  const handleFinishEntireRoute = () => {
+    if (!activeRoute) return;
+    const unresolvedCount = activeRoute.stops.filter(
+      (st) => !isStopResolved(st)
+    ).length;
+
+    if (unresolvedCount > 0) {
+      onNotify(
+        'error',
+        `Има уште ${unresolvedCount} незавршени дуќани. Означи „Завршено“ или „Одложено“ за сите пред да ја завршиш рутата.`
+      );
+      return;
+    }
+
+    onSaveRoute({
+      ...activeRoute,
+      updatedAt: Date.now(),
+      isActive: false,
+    });
+    onNotify('success', 'Целата рута е успешно завршена!');
+    setScreen('menu');
   };
 
   const updateStop = (storeId: string, patch: Partial<DriverRouteStop>) => {
@@ -631,7 +700,7 @@ export default function DriverWorkspace({
             </div>
           )}
           {(inspectedStore.location || inspectedStore.address) && (
-            <div>
+            <div className="break-all">
               <strong>Локација / Адреса:</strong>{' '}
               {inspectedStore.location || inspectedStore.address}
             </div>
@@ -1043,6 +1112,9 @@ export default function DriverWorkspace({
     const allStopIds = activeRoute
       ? activeRoute.stops.map((s) => String(s.storeId))
       : [];
+    const resolvedCount = activeRoute
+      ? activeRoute.stops.filter((s) => isStopResolved(s)).length
+      : 0;
 
     return (
       <div className="space-y-3">
@@ -1063,21 +1135,32 @@ export default function DriverWorkspace({
         ) : (
           <div className="space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2 bg-white rounded-2xl border border-slate-200 p-3">
-              <button
-                type="button"
-                onClick={() => openRouteInMaps(allStopIds)}
-                className="px-3 py-1.5 rounded-xl bg-blue-600 text-white text-xs font-bold inline-flex items-center gap-1.5"
-              >
-                <Navigation className="w-3.5 h-3.5" />
-                Навигација на цела рута
-              </button>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => openRouteInMaps(allStopIds)}
+                  className="px-3 py-1.5 rounded-xl bg-blue-600 text-white text-xs font-bold inline-flex items-center gap-1.5"
+                >
+                  <Navigation className="w-3.5 h-3.5" />
+                  Навигација на цела рута
+                </button>
+
+                <button
+                  type="button"
+                  onClick={openEditActive}
+                  className="px-3 py-1.5 rounded-xl bg-indigo-600 text-white text-xs font-bold"
+                >
+                  Измени рута
+                </button>
+              </div>
 
               <button
                 type="button"
-                onClick={openEditActive}
-                className="px-3.5 py-1.5 rounded-xl bg-indigo-600 text-white text-xs font-bold"
+                onClick={handleFinishEntireRoute}
+                className="px-3.5 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-bold inline-flex items-center gap-1.5"
               >
-                Измени рута
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                Заврши цела рута ({resolvedCount}/{activeRoute.stops.length})
               </button>
             </div>
 
