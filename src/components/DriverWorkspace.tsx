@@ -24,10 +24,12 @@ import { getTodayDateKey } from '../App';
 import { parseLatLng, buildSuggestedOrder } from '../predlog-ruta/predlogRuta';
 import {
   ROUTE_CHUNK_SIZE,
+  RESOLVED_CACHE_KEY,
   buildSingleStopMapsUrl,
   buildBatchMapsUrl,
   getRouteBatches,
   launchExternalUrl,
+  resolveMissingShortUrls,
 } from '../navigacija/navigacija';
 import { searchStoresWithBranches } from '../podruznici-i-sifri/podruzniciISifri';
 import IzborPodruznicaLista from '../podruznici-i-sifri/IzborPodruznicaLista';
@@ -73,6 +75,36 @@ const WEEKDAYS = [
   'Недела',
 ];
 
+function isInRegion(coords: { lat: number; lng: number } | null): boolean {
+  if (!coords) return false;
+  return (
+    Number.isFinite(coords.lat) &&
+    Number.isFinite(coords.lng) &&
+    coords.lat >= 40.0 &&
+    coords.lat <= 43.5 &&
+    coords.lng >= 19.5 &&
+    coords.lng <= 24.0
+  );
+}
+
+function readCachedShortUrls(): Record<string, { lat: number; lng: number }> {
+  if (typeof localStorage === 'undefined') return {};
+  try {
+    const raw = localStorage.getItem(RESOLVED_CACHE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    const clean: Record<string, { lat: number; lng: number }> = {};
+    Object.keys(parsed || {}).forEach((k) => {
+      if (isInRegion(parsed[k])) {
+        clean[k] = parsed[k];
+      }
+    });
+    return clean;
+  } catch {
+    return {};
+  }
+}
+
 function ensureLeafletLoaded(): Promise<any> {
   return new Promise((resolve, reject) => {
     const w = window as any;
@@ -106,7 +138,7 @@ function ensureLeafletLoaded(): Promise<any> {
     script.async = true;
     script.onload = () => resolve((window as any).L);
     script.onerror = () => reject(new Error('Leaflet failed to load'));
-    document.head.appendChild(script);
+    document.body.appendChild(script);
   });
 }
 
@@ -162,6 +194,12 @@ export default function DriverWorkspace({
   const [fullRouteMapIds, setFullRouteMapIds] = useState<string[] | null>(
     null
   );
+  const [resolvedShortUrls, setResolvedShortUrls] = useState<
+    Record<string, { lat: number; lng: number }>
+  >(readCachedShortUrls);
+  const [isResolvingMapLinks, setIsResolvingMapLinks] =
+    useState<boolean>(false);
+
   const [navBatchIndex, setNavBatchIndex] = useState<number>(0);
   const [navStarted, setNavStarted] = useState<boolean>(false);
 
@@ -191,7 +229,8 @@ export default function DriverWorkspace({
     });
     return map;
   }, [safeNotes]);
-useEffect(() => {
+
+  useEffect(() => {
     if (screen !== 'active' || !activeRoute || !onRecordActivity) return;
 
     const plannedStores = (activeRoute.stops || [])
@@ -205,6 +244,7 @@ useEffect(() => {
       onRecordActivity,
     });
   }, [screen, activeRoute, onRecordActivity, storeById, driverKey]);
+
   const getStoreNote = (st?: StoreRecord, storeId?: string) => {
     const id = String(storeId || st?.id || '');
     const parts = [
@@ -512,7 +552,7 @@ useEffect(() => {
     );
   };
 
-  const handleStartOrContinueNavigation = (storeIds: string[]) => {
+  const handleStartOrContinueNavigation = async (storeIds: string[]) => {
     if (!storeIds.length) {
       onNotify('error', 'Нема дуќани во рутата за навигација.');
       return;
@@ -520,6 +560,10 @@ useEffect(() => {
     const batches = getRouteBatches(storeIds);
     const safeIdx = Math.min(navBatchIndex, batches.length - 1);
     const batchIds = batches[safeIdx] || [];
+
+    await resolveMissingShortUrls(batchIds, storeById);
+    setResolvedShortUrls(readCachedShortUrls());
+
     const url = buildBatchMapsUrl(batchIds, storeById);
     if (!url) {
       onNotify('error', 'Нема доволно податоци за локација.');
@@ -685,7 +729,7 @@ useEffect(() => {
     });
   };
 
-  const handleNavigateStop = (stop: DriverRouteStop, idx: number) => {
+  const handleNavigateStop = async (stop: DriverRouteStop, idx: number) => {
     if (idx > 0 && activeRoute) {
       const prevStop = activeRoute.stops[idx - 1];
       if (!isStopResolved(prevStop)) {
@@ -700,6 +744,9 @@ useEffect(() => {
       }
     }
 
+    await resolveMissingShortUrls([String(stop.storeId)], storeById);
+    setResolvedShortUrls(readCachedShortUrls());
+
     const url = buildSingleStopMapsUrl(String(stop.storeId), storeById);
     if (!url) {
       onNotify('error', 'Нема локација за избраниот дуќан.');
@@ -713,23 +760,53 @@ useEffect(() => {
     [fullRouteMapIds]
   );
 
+  useEffect(() => {
+    if (!stableMapIdsKey) return;
+    const ids = stableMapIdsKey.split('||');
+    let cancelled = false;
+    setIsResolvingMapLinks(true);
+
+    resolveMissingShortUrls(ids, storeById)
+      .then(() => {
+        if (!cancelled) {
+          setResolvedShortUrls(readCachedShortUrls());
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setIsResolvingMapLinks(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [stableMapIdsKey, storeById]);
+
   const mapPoints = useMemo(() => {
     if (!stableMapIdsKey) return [];
     const ids = stableMapIdsKey.split('||');
     return ids.map((id, index) => {
       const st: any = storeById.get(String(id));
-      const coords = parseLatLng(st);
+      const direct = parseLatLng(st);
+      const loc = String(st?.location || '').trim();
+      const cached = loc ? resolvedShortUrls[loc] || null : null;
+      const candidate = isInRegion(direct)
+        ? direct
+        : isInRegion(cached)
+        ? cached
+        : null;
+
       return {
         index: index + 1,
         id: String(id),
         code: st?.code || '—',
         name: st?.name || 'Дуќан',
         city: st?.city || st?.route || '',
-        coords,
+        coords: candidate,
       };
     });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [stableMapIdsKey]);
+  }, [stableMapIdsKey, storeById, resolvedShortUrls]);
 
   useEffect(() => {
     if (!stableMapIdsKey || !mapContainerRef.current) return;
@@ -824,7 +901,14 @@ useEffect(() => {
               Цела рута на мапа ({fullRouteMapIds.length} точки)
             </div>
             <div className="text-sm text-slate-500">
-              Преглед на сите точки и редоследот на движење во апликацијата
+              Прикажани на мапа:{' '}
+              <b>{mapPoints.filter((p) => p.coords).length}</b> /{' '}
+              {fullRouteMapIds.length}
+              {isResolvingMapLinks && (
+                <span className="ml-2 text-blue-600 font-bold">
+                  (се вчитуваат скратените линкови...)
+                </span>
+              )}
             </div>
           </div>
           <button
@@ -845,8 +929,9 @@ useEffect(() => {
             />
           ) : (
             <div className="rounded-xl bg-amber-50 border border-amber-200 p-3.5 text-sm text-amber-950 font-medium">
-              Нема внесени GPS координати за точките — подолу е прикажан
-              целосниот редослед на сите точки во рутата.
+              {isResolvingMapLinks
+                ? 'Се вчитуваат локациите од линковите...'
+                : 'Нема внесени GPS координати за точките — подолу е прикажан целосниот редослед на сите точки во рутата.'}
             </div>
           )}
 
@@ -866,6 +951,13 @@ useEffect(() => {
                   <div className="min-w-0 flex-1">
                     <div className="font-bold text-slate-900 truncate">
                       [{pt.code}] {pt.name}
+                      {!pt.coords && (
+                        <span className="text-rose-600 text-xs font-bold ml-1.5">
+                          {isResolvingMapLinks
+                            ? '(се чита...)'
+                            : '(нема локација)'}
+                        </span>
+                      )}
                     </div>
                     {pt.city && (
                       <div className="text-xs text-slate-500 truncate">
@@ -1551,7 +1643,7 @@ useEffect(() => {
                         [{store?.code || '—'}] {store?.name || 'Дуќан'}
                       </span>
                       <span className="text-xs font-semibold text-emerald-700 shrink-0">
-                        • Завршено ✓
+                        - Завршено ✓
                       </span>
                     </div>
                     <button
