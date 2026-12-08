@@ -681,6 +681,7 @@ export default function App() {
             isSyncing={isSyncing}
             onSaveCommNote={handleSaveCommNote}
             onUpdateStore={handleUpdateStore}
+            onRecordActivity={handleRecordActivityLog}
             onRefresh={() => void pullLatestFromCloud(true)}
             onLogout={handleLogoutAll}
             onNotify={notify}
