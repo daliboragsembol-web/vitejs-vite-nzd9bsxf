@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect, useRef } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   Plus,
   Trash2,
@@ -16,6 +16,7 @@ import {
   Sparkles,
   UserPlus,
   MessageSquarePlus,
+  ExternalLink,
 } from 'lucide-react';
 import type { StoreRecord } from '../types/store';
 import type {
@@ -121,41 +122,20 @@ function cleanPhoneHref(phone: string): string {
   return cleaned ? `tel:${cleaned}` : '#';
 }
 
-function ensureLeafletLoaded(): Promise<any> {
-  return new Promise((resolve, reject) => {
-    const w = window as any;
-    if (w.L && typeof w.L.map === 'function') {
-      resolve(w.L);
-      return;
-    }
-
-    if (!document.getElementById('leaflet-css-cdn')) {
-      const link = document.createElement('link');
-      link.id = 'leaflet-css-cdn';
-      link.rel = 'stylesheet';
-      link.href = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css';
-      document.head.appendChild(link);
-    }
-
-    const existingScript = document.getElementById(
-      'leaflet-js-cdn'
-    ) as HTMLScriptElement | null;
-    if (existingScript) {
-      existingScript.addEventListener('load', () => resolve((window as any).L));
-      existingScript.addEventListener('error', () =>
-        reject(new Error('Leaflet failed to load'))
-      );
-      return;
-    }
-
-    const script = document.createElement('script');
-    script.id = 'leaflet-js-cdn';
-    script.src = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';
-    script.async = true;
-    script.onload = () => resolve((window as any).L);
-    script.onerror = () => reject(new Error('Leaflet failed to load'));
-    document.head.appendChild(script);
-  });
+function calcDistanceKm(
+  a: { lat: number; lng: number },
+  b: { lat: number; lng: number }
+): number {
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const R = 6371;
+  const dLat = toRad(b.lat - a.lat);
+  const dLng = toRad(b.lng - a.lng);
+  const sinLat = Math.sin(dLat / 2);
+  const sinLng = Math.sin(dLng / 2);
+  const h =
+    sinLat * sinLat +
+    Math.cos(toRad(a.lat)) * Math.cos(toRad(b.lat)) * sinLng * sinLng;
+  return 2 * R * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h));
 }
 
 export default function CommercialistWorkspace({
@@ -244,8 +224,6 @@ export default function CommercialistWorkspace({
   const [fullRouteMapIds, setFullRouteMapIds] = useState<string[] | null>(
     null
   );
-  const mapContainerRef = useRef<HTMLDivElement | null>(null);
-  const mapInstanceRef = useRef<any>(null);
 
   const allCombinedStores = useMemo(() => {
     const byId = new Map<string, StoreRecord>();
@@ -777,127 +755,6 @@ export default function CommercialistWorkspace({
     setScreen('route');
   };
 
-  const stableMapIdsKey = useMemo(
-    () => (fullRouteMapIds ? fullRouteMapIds.join('||') : ''),
-    [fullRouteMapIds]
-  );
-
-  const mapPoints = useMemo(() => {
-    if (!stableMapIdsKey) return [];
-    const ids = stableMapIdsKey.split('||');
-    return ids.map((id, index) => {
-      const st: any = storeById.get(String(id));
-      const coords = parseLatLng(st);
-      return {
-        index: index + 1,
-        id: String(id),
-        code: st?.code || '—',
-        name: st?.name || 'Дуќан',
-        city: st?.city || st?.address || '',
-        coords,
-      };
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [stableMapIdsKey]);
-
-  useEffect(() => {
-    if (!stableMapIdsKey || !mapContainerRef.current) return;
-
-    let cancelled = false;
-    ensureLeafletLoaded()
-      .then((L) => {
-        if (cancelled || !mapContainerRef.current || !L) return;
-
-        if (mapInstanceRef.current) {
-          mapInstanceRef.current.off();
-          mapInstanceRef.current.remove();
-          mapInstanceRef.current = null;
-        }
-
-        const validPts = mapPoints.filter((p) => p.coords !== null) as Array<{
-          index: number;
-          id: string;
-          code: string;
-          name: string;
-          city: string;
-          coords: { lat: number; lng: number };
-        }>;
-
-        const center: [number, number] =
-          validPts.length > 0
-            ? [validPts[0].coords.lat, validPts[0].coords.lng]
-            : [41.6086, 21.7453];
-
-        const map = L.map(mapContainerRef.current, {
-          zoomControl: true,
-          preferCanvas: true,
-          fadeAnimation: false,
-          zoomAnimation: false,
-          markerZoomAnimation: false,
-          inertia: false,
-        }).setView(center, validPts.length > 0 ? 12 : 8, { animate: false });
-        mapInstanceRef.current = map;
-
-        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-          attribution: '&copy; OpenStreetMap',
-          maxZoom: 19,
-          updateWhenZooming: false,
-          updateWhenIdle: true,
-        }).addTo(map);
-
-        if (validPts.length > 0) {
-          const latLngs = validPts.map(
-            (p) => [p.coords.lat, p.coords.lng] as [number, number]
-          );
-
-          L.polyline(latLngs, {
-            color: '#2563eb',
-            weight: 4,
-            opacity: 0.9,
-          }).addTo(map);
-
-          validPts.forEach((pt) => {
-            const markerIcon = L.divIcon({
-              className: '',
-              html: `<div style="background:#1d4ed8;color:#fff;border:2px solid #fff;border-radius:999px;width:26px;height:26px;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:12px;box-shadow:0 2px 6px rgba(0,0,0,0.35);user-select:none;pointer-events:auto;">${pt.index}</div>`,
-              iconSize: [26, 26],
-              iconAnchor: [13, 13],
-            });
-
-            L.marker([pt.coords.lat, pt.coords.lng], {
-              icon: markerIcon,
-              interactive: true,
-            })
-              .addTo(map)
-              .bindPopup(
-                `<b>#${pt.index} [${pt.code}] ${pt.name}</b><br/>${pt.city || ''}`
-              );
-          });
-
-          if (latLngs.length > 1) {
-            map.fitBounds(L.latLngBounds(latLngs), {
-              padding: [30, 30],
-              animate: false,
-            });
-          }
-        }
-
-        map.invalidateSize({ animate: false });
-      })
-      .catch(() => {
-        // Игнорирај ако нема интернет за мапа
-      });
-
-    return () => {
-      cancelled = true;
-      if (mapInstanceRef.current) {
-        mapInstanceRef.current.off();
-        mapInstanceRef.current.remove();
-        mapInstanceRef.current = null;
-      }
-    };
-  }, [stableMapIdsKey, mapPoints]);
-
   const activeBatches = useMemo(
     () => getRouteBatches(activeStoreIds),
     [activeStoreIds]
@@ -922,7 +779,38 @@ export default function CommercialistWorkspace({
 
   const renderFullRouteMapModal = () => {
     if (!fullRouteMapIds) return null;
-    const withCoordsCount = mapPoints.filter((p) => p.coords !== null).length;
+
+    const items = fullRouteMapIds.map((id, idx) => {
+      const st: any = storeById.get(String(id));
+      const coords = parseLatLng(st);
+      const singleUrl = buildSingleStopMapsUrl(String(id), storeById);
+      return {
+        index: idx + 1,
+        id: String(id),
+        code: st?.code || '—',
+        name: st?.name || 'Дуќан',
+        city: st?.city || st?.address || '',
+        coords,
+        singleUrl,
+      };
+    });
+
+    let totalKm = 0;
+    const legDistances: Array<number | null> = items.map((_, i) => {
+      if (i === 0) return null;
+      const prev = items[i - 1].coords;
+      const curr = items[i].coords;
+      if (!prev || !curr) return null;
+      const d = calcDistanceKm(prev, curr);
+      totalKm += d;
+      return d;
+    });
+
+    const withCoordsCount = items.filter((p) => p.coords !== null).length;
+    const fullMapsUrl = buildBatchMapsUrl(
+      fullRouteMapIds.slice(0, ROUTE_CHUNK_SIZE),
+      storeById
+    );
 
     return (
       <div
@@ -930,60 +818,85 @@ export default function CommercialistWorkspace({
         onClick={() => setFullRouteMapIds(null)}
       >
         <div
-          className="bg-white rounded-2xl border border-slate-200 max-w-4xl w-full p-4 space-y-3 shadow-2xl max-h-[92vh] overflow-y-auto"
+          className="bg-white rounded-2xl border border-slate-200 max-w-2xl w-full p-4 space-y-3 shadow-2xl max-h-[90vh] overflow-y-auto"
           onClick={(e) => e.stopPropagation()}
         >
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex items-start justify-between gap-2">
             <div>
               <div className="text-base font-extrabold text-slate-900">
-                Цела рута на мапа ({fullRouteMapIds.length} дуќани)
+                Преглед на цела рута ({fullRouteMapIds.length} дуќани)
               </div>
               <div className="text-xs text-slate-600">
-                Прикажани координати: {withCoordsCount} од{' '}
-                {fullRouteMapIds.length} дуќани. Редоследот #1, #2, #3... е
-                според тековната рута.
+                Координати: {withCoordsCount}/{fullRouteMapIds.length}
+                {totalKm > 0 && (
+                  <span>
+                    {' '}
+                    • Проценето растојание: <b>{totalKm.toFixed(1)} km</b>
+                  </span>
+                )}
               </div>
             </div>
             <button
               type="button"
               onClick={() => setFullRouteMapIds(null)}
-              className="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800"
+              className="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 shrink-0"
             >
               <X className="w-4 h-4" />
             </button>
           </div>
 
-          <div
-            ref={mapContainerRef}
-            className="w-full h-[340px] md:h-[400px] rounded-xl border border-slate-200 bg-slate-100 overflow-hidden"
-          />
+          {fullMapsUrl && (
+            <button
+              type="button"
+              onClick={() => launchExternalUrl(fullMapsUrl)}
+              className="w-full px-3.5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-extrabold inline-flex items-center justify-center gap-2"
+            >
+              <ExternalLink className="w-4 h-4" />
+              Отвори ја целата рута во Google Maps
+            </button>
+          )}
 
-          <div className="max-h-40 overflow-y-auto border border-slate-200 rounded-xl divide-y divide-slate-100">
-            {mapPoints.map((pt) => (
+          <div className="border border-slate-200 rounded-xl divide-y divide-slate-100">
+            {items.map((pt, idx) => (
               <div
                 key={`${pt.id}-${pt.index}`}
-                className="px-3 py-1.5 text-xs flex items-center justify-between gap-2"
+                className="px-3 py-2 flex items-center justify-between gap-2"
               >
-                <div className="min-w-0">
-                  <span className="font-extrabold text-blue-700 mr-1.5">
-                    #{pt.index}
+                <div className="flex items-start gap-2.5 min-w-0">
+                  <span className="w-6 h-6 rounded-full bg-blue-600 text-white font-extrabold text-xs flex items-center justify-center shrink-0 mt-0.5">
+                    {pt.index}
                   </span>
-                  <span className="font-bold text-slate-900">
-                    [{pt.code}] {pt.name}
-                  </span>
-                  {pt.city && (
-                    <span className="text-slate-500 ml-1.5">({pt.city})</span>
-                  )}
+                  <div className="min-w-0">
+                    <div className="text-xs font-extrabold text-slate-900 truncate">
+                      [{pt.code}] {pt.name}
+                    </div>
+                    {pt.city && (
+                      <div className="text-[11px] text-slate-500 truncate">
+                        {pt.city}
+                      </div>
+                    )}
+                    <div className="text-[11px] text-slate-600 mt-0.5">
+                      {pt.coords
+                        ? `${pt.coords.lat.toFixed(4)}, ${pt.coords.lng.toFixed(4)}`
+                        : 'Нема координати'}
+                      {legDistances[idx] !== null && (
+                        <span className="text-blue-700 font-bold ml-1.5">
+                          (+{legDistances[idx]!.toFixed(1)} km)
+                        </span>
+                      )}
+                    </div>
+                  </div>
                 </div>
-                <span
-                  className={`text-[11px] font-bold shrink-0 ${
-                    pt.coords ? 'text-emerald-700' : 'text-amber-700'
-                  }`}
-                >
-                  {pt.coords
-                    ? `${pt.coords.lat.toFixed(4)}, ${pt.coords.lng.toFixed(4)}`
-                    : 'Нема координати'}
-                </span>
+
+                {pt.singleUrl && (
+                  <button
+                    type="button"
+                    onClick={() => launchExternalUrl(pt.singleUrl!)}
+                    className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 text-[11px] font-bold shrink-0"
+                  >
+                    Мапа
+                  </button>
+                )}
               </div>
             ))}
           </div>
@@ -994,7 +907,7 @@ export default function CommercialistWorkspace({
               onClick={() => setFullRouteMapIds(null)}
               className="px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-extrabold"
             >
-              Затвори мапа
+              Затвори
             </button>
           </div>
         </div>
