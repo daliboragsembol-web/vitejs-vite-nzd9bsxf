@@ -394,7 +394,7 @@ export default function CommercialistWorkspace({
     setNavStarted(false);
     onNotify(
       'success',
-      'Оптимизиран е редоследот за возење без непотребно враќање назад.'
+      'Пресметан е најкраткиот редослед за возење според растојание.'
     );
   };
 
@@ -603,10 +603,7 @@ export default function CommercialistWorkspace({
     setManualLocation('');
     setManualOrderPos('');
 
-    onNotify(
-      'success',
-      `Додаден дуќан „${cleanName}“. Непополнетите полиња автоматски ќе се пријават при наредно користење.`
-    );
+    onNotify('success', `Додаден дуќан „${cleanName}“.`);
   };
 
   const handleSaveAndActivateManualRoute = () => {
@@ -694,7 +691,7 @@ export default function CommercialistWorkspace({
     setCreatePosDrafts({});
     onNotify(
       'success',
-      'Оптимизиран е редоследот за возење без непотребно враќање назад.'
+      'Пресметан е најкраткиот редослед за возење според растојание.'
     );
   };
 
@@ -780,9 +777,15 @@ export default function CommercialistWorkspace({
     setScreen('route');
   };
 
+  const stableMapIdsKey = useMemo(
+    () => (fullRouteMapIds ? fullRouteMapIds.join('||') : ''),
+    [fullRouteMapIds]
+  );
+
   const mapPoints = useMemo(() => {
-    if (!fullRouteMapIds) return [];
-    return fullRouteMapIds.map((id, index) => {
+    if (!stableMapIdsKey) return [];
+    const ids = stableMapIdsKey.split('||');
+    return ids.map((id, index) => {
       const st: any = storeById.get(String(id));
       const coords = parseLatLng(st);
       return {
@@ -794,15 +797,15 @@ export default function CommercialistWorkspace({
         coords,
       };
     });
-  }, [fullRouteMapIds, storeById]);
+  }, [stableMapIdsKey, storeById]);
 
   useEffect(() => {
-    if (!fullRouteMapIds || !mapContainerRef.current) return;
+    if (!stableMapIdsKey || !mapContainerRef.current) return;
 
     let cancelled = false;
     ensureLeafletLoaded()
       .then((L) => {
-        if (cancelled || !mapContainerRef.current) return;
+        if (cancelled || !mapContainerRef.current || !L) return;
 
         if (mapInstanceRef.current) {
           mapInstanceRef.current.remove();
@@ -823,10 +826,9 @@ export default function CommercialistWorkspace({
             ? [validPts[0].coords.lat, validPts[0].coords.lng]
             : [41.6086, 21.7453];
 
-        const map = L.map(mapContainerRef.current).setView(
-          center as [number, number],
-          validPts.length > 0 ? 12 : 8
-        );
+        const map = L.map(mapContainerRef.current, {
+          zoomControl: true,
+        }).setView(center as [number, number], validPts.length > 0 ? 12 : 8);
         mapInstanceRef.current = map;
 
         L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
@@ -864,6 +866,12 @@ export default function CommercialistWorkspace({
             map.fitBounds(L.latLngBounds(latLngs), { padding: [30, 30] });
           }
         }
+
+        setTimeout(() => {
+          if (!cancelled && mapInstanceRef.current) {
+            mapInstanceRef.current.invalidateSize();
+          }
+        }, 120);
       })
       .catch(() => {
         // Игнорирај ако нема интернет за мапа
@@ -876,26 +884,25 @@ export default function CommercialistWorkspace({
         mapInstanceRef.current = null;
       }
     };
-  }, [fullRouteMapIds, mapPoints]);
+  }, [stableMapIdsKey]);
 
   const activeBatches = useMemo(
     () => getRouteBatches(activeStoreIds),
     [activeStoreIds]
   );
 
-  const renderStoreMissingInfoAlert = (st: any, noteText: string) => {
+  const renderStoreMissingInfoAlert = (st: any) => {
     const missing: string[] = [];
     if (!String(st?.code || '').trim()) missing.push('шифра');
     if (!String(st?.phone || st?.tel || '').trim()) missing.push('телефон');
     if (!parseLatLng(st) && !String(st?.location || '').trim()) {
       missing.push('локација');
     }
-    if (!String(noteText || '').trim()) missing.push('забелешка');
 
     if (missing.length === 0) return null;
 
     return (
-      <div className="mt-2 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-[11px] font-bold text-amber-950">
+      <div className="mt-1 rounded-md border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px] font-bold text-amber-950">
         Недостасува: {missing.join(', ')}.
       </div>
     );
@@ -936,14 +943,14 @@ export default function CommercialistWorkspace({
 
           <div
             ref={mapContainerRef}
-            className="w-full h-[360px] md:h-[430px] rounded-xl border border-slate-200 bg-slate-100 overflow-hidden"
+            className="w-full h-[340px] md:h-[400px] rounded-xl border border-slate-200 bg-slate-100 overflow-hidden"
           />
 
-          <div className="max-h-44 overflow-y-auto border border-slate-200 rounded-xl divide-y divide-slate-100">
+          <div className="max-h-40 overflow-y-auto border border-slate-200 rounded-xl divide-y divide-slate-100">
             {mapPoints.map((pt) => (
               <div
                 key={`${pt.id}-${pt.index}`}
-                className="px-3 py-2 text-xs flex items-center justify-between gap-2"
+                className="px-3 py-1.5 text-xs flex items-center justify-between gap-2"
               >
                 <div className="min-w-0">
                   <span className="font-extrabold text-blue-700 mr-1.5">
@@ -1076,10 +1083,10 @@ export default function CommercialistWorkspace({
 
   if (screen === 'menu') {
     return (
-      <div className="space-y-4">
-        <div className="bg-white rounded-2xl border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-3 shadow-sm">
+      <div className="space-y-3">
+        <div className="bg-white rounded-2xl border border-slate-200 px-4 py-3 flex flex-wrap items-center justify-between gap-2 shadow-sm">
           <div>
-            <h1 className="text-lg font-extrabold text-slate-900">
+            <h1 className="text-base font-extrabold text-slate-900">
               Комерцијалист — {commKey}
             </h1>
             <p className="text-xs text-slate-500">
@@ -1090,7 +1097,7 @@ export default function CommercialistWorkspace({
             <button
               type="button"
               onClick={onRefresh}
-              className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold inline-flex items-center gap-1.5"
+              className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold inline-flex items-center gap-1.5"
             >
               <RefreshCw
                 className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`}
@@ -1100,7 +1107,7 @@ export default function CommercialistWorkspace({
             <button
               type="button"
               onClick={onLogout}
-              className="px-3 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold inline-flex items-center gap-1.5"
+              className="px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold inline-flex items-center gap-1.5"
             >
               <LogOut className="w-3.5 h-3.5" />
               Одјави се
@@ -1108,22 +1115,22 @@ export default function CommercialistWorkspace({
           </div>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           <button
             type="button"
             onClick={() => setScreen('route')}
-            className="bg-white hover:bg-blue-50/40 border-2 border-blue-200 rounded-2xl p-6 text-left shadow-sm transition group"
+            className="bg-white hover:bg-blue-50/40 border-2 border-blue-200 rounded-2xl p-4 text-left shadow-sm transition group"
           >
             <div className="flex items-center justify-between">
-              <span className="inline-flex items-center justify-center w-11 h-11 rounded-xl bg-blue-600 text-white">
-                <Navigation className="w-5 h-5" />
+              <span className="inline-flex items-center justify-center w-9 h-9 rounded-xl bg-blue-600 text-white">
+                <Navigation className="w-4 h-4" />
               </span>
-              <ArrowRight className="w-5 h-5 text-blue-600 group-hover:translate-x-1 transition-transform" />
+              <ArrowRight className="w-4 h-4 text-blue-600 group-hover:translate-x-1 transition-transform" />
             </div>
-            <div className="mt-4 text-lg font-extrabold text-slate-900">
+            <div className="mt-2.5 text-base font-extrabold text-slate-900">
               Рута
             </div>
-            <div className="mt-1 text-xs text-slate-600">
+            <div className="mt-0.5 text-xs text-slate-600">
               Отвори ја рутата, прегледај дуќани, повикај, внеси забелешка,
               локација, телефон или шифра и пушти навигација.
             </div>
@@ -1132,18 +1139,18 @@ export default function CommercialistWorkspace({
           <button
             type="button"
             onClick={() => setScreen('create_select')}
-            className="bg-white hover:bg-emerald-50/40 border-2 border-emerald-200 rounded-2xl p-6 text-left shadow-sm transition group"
+            className="bg-white hover:bg-emerald-50/40 border-2 border-emerald-200 rounded-2xl p-4 text-left shadow-sm transition group"
           >
             <div className="flex items-center justify-between">
-              <span className="inline-flex items-center justify-center w-11 h-11 rounded-xl bg-emerald-600 text-white">
-                <Plus className="w-5 h-5" />
+              <span className="inline-flex items-center justify-center w-9 h-9 rounded-xl bg-emerald-600 text-white">
+                <Plus className="w-4 h-4" />
               </span>
-              <ArrowRight className="w-5 h-5 text-emerald-600 group-hover:translate-x-1 transition-transform" />
+              <ArrowRight className="w-4 h-4 text-emerald-600 group-hover:translate-x-1 transition-transform" />
             </div>
-            <div className="mt-4 text-lg font-extrabold text-slate-900">
+            <div className="mt-2.5 text-base font-extrabold text-slate-900">
               Креирај рута
             </div>
-            <div className="mt-1 text-xs text-slate-600">
+            <div className="mt-0.5 text-xs text-slate-600">
               Избери постоечки дуќани или креирај нова рута со нови дуќани,
               подреди редослед и зачувај.
             </div>
@@ -1159,8 +1166,8 @@ export default function CommercialistWorkspace({
     const previewCount = filterStoresByCriteria(createComm, createDay).length;
 
     return (
-      <div className="space-y-4">
-        <div className="bg-white rounded-2xl border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-2 shadow-sm">
+      <div className="space-y-3">
+        <div className="bg-white rounded-2xl border border-slate-200 px-4 py-3 flex flex-wrap items-center justify-between gap-2 shadow-sm">
           <div>
             <h2 className="text-base font-extrabold text-slate-900">
               Креирај рута — Избор на критериуми
@@ -1178,7 +1185,7 @@ export default function CommercialistWorkspace({
                 setManualDay(createDay);
                 setScreen('create_new_manual');
               }}
-              className="px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold inline-flex items-center gap-1.5"
+              className="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold inline-flex items-center gap-1.5"
             >
               <UserPlus className="w-4 h-4" />
               Креирај нова рута
@@ -1186,14 +1193,14 @@ export default function CommercialistWorkspace({
             <button
               type="button"
               onClick={() => setScreen('menu')}
-              className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold"
+              className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold"
             >
               Назад во мени
             </button>
           </div>
         </div>
 
-        <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-4 shadow-sm">
+        <div className="bg-white rounded-2xl border border-slate-200 p-3.5 space-y-3 shadow-sm">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1">
@@ -1202,7 +1209,7 @@ export default function CommercialistWorkspace({
               <select
                 value={createComm}
                 onChange={(e) => setCreateComm(e.target.value)}
-                className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm bg-white"
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white"
               >
                 <option value="">-- Сите / Неизбрано --</option>
                 {commercialistsList.map((c) => (
@@ -1220,7 +1227,7 @@ export default function CommercialistWorkspace({
               <select
                 value={createDay}
                 onChange={(e) => setCreateDay(e.target.value)}
-                className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm bg-white"
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white"
               >
                 <option value="">-- Сите денови --</option>
                 {daysList.map((d) => (
@@ -1239,7 +1246,7 @@ export default function CommercialistWorkspace({
             <button
               type="button"
               onClick={handleEnterCreateEditor}
-              className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold inline-flex items-center gap-1.5"
+              className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold inline-flex items-center gap-1.5"
             >
               Продолжи кон листата
               <ArrowRight className="w-4 h-4" />
@@ -1254,8 +1261,8 @@ export default function CommercialistWorkspace({
 
   if (screen === 'create_new_manual') {
     return (
-      <div className="space-y-4">
-        <div className="bg-white rounded-2xl border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-2 shadow-sm">
+      <div className="space-y-3">
+        <div className="bg-white rounded-2xl border border-slate-200 px-4 py-3 flex flex-wrap items-center justify-between gap-2 shadow-sm">
           <div>
             <h2 className="text-base font-extrabold text-slate-900">
               Креирај нова рута (рачно внесување дуќани)
@@ -1268,7 +1275,7 @@ export default function CommercialistWorkspace({
           <button
             type="button"
             onClick={() => setScreen('create_select')}
-            className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold"
+            className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold"
           >
             Назад
           </button>
@@ -1276,9 +1283,9 @@ export default function CommercialistWorkspace({
 
         <form
           onSubmit={handleAddManualStoreToNewRoute}
-          className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3 shadow-sm"
+          className="bg-white rounded-2xl border border-slate-200 p-3.5 space-y-2.5 shadow-sm"
         >
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1">
                 Комерцијалист
@@ -1286,7 +1293,7 @@ export default function CommercialistWorkspace({
               <select
                 value={manualComm}
                 onChange={(e) => setManualComm(e.target.value)}
-                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white"
+                className="w-full rounded-xl border border-slate-300 px-3 py-1.5 text-sm bg-white"
               >
                 {commercialistsList.map((c) => (
                   <option key={c} value={c}>
@@ -1303,7 +1310,7 @@ export default function CommercialistWorkspace({
               <select
                 value={manualDay}
                 onChange={(e) => setManualDay(e.target.value)}
-                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white"
+                className="w-full rounded-xl border border-slate-300 px-3 py-1.5 text-sm bg-white"
               >
                 <option value="">-- Без избран ден --</option>
                 {daysList.map((d) => (
@@ -1315,7 +1322,7 @@ export default function CommercialistWorkspace({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1">
                 Име на дуќан *
@@ -1325,7 +1332,7 @@ export default function CommercialistWorkspace({
                 value={manualName}
                 onChange={(e) => setManualName(e.target.value)}
                 placeholder="На пр. Маркет Лири"
-                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white"
+                className="w-full rounded-xl border border-slate-300 px-3 py-1.5 text-sm bg-white"
               />
             </div>
 
@@ -1338,12 +1345,12 @@ export default function CommercialistWorkspace({
                 value={manualCode}
                 onChange={(e) => setManualCode(e.target.value)}
                 placeholder="На пр. 1045"
-                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white"
+                className="w-full rounded-xl border border-slate-300 px-3 py-1.5 text-sm bg-white"
               />
             </div>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1">
                 Телефон (опционално)
@@ -1353,7 +1360,7 @@ export default function CommercialistWorkspace({
                 value={manualPhone}
                 onChange={(e) => setManualPhone(e.target.value)}
                 placeholder="На пр. 070123456"
-                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white"
+                className="w-full rounded-xl border border-slate-300 px-3 py-1.5 text-sm bg-white"
               />
             </div>
 
@@ -1367,13 +1374,13 @@ export default function CommercialistWorkspace({
                   value={manualLocation}
                   onChange={(e) => setManualLocation(e.target.value)}
                   placeholder="42.0085, 20.9715 или Google Maps линк"
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white"
+                  className="w-full rounded-xl border border-slate-300 px-3 py-1.5 text-sm bg-white"
                 />
                 <button
                   type="button"
                   disabled={manualGpsLoading}
                   onClick={handleCaptureManualGps}
-                  className="px-2.5 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-950 border border-amber-200 text-xs font-extrabold shrink-0"
+                  className="px-2.5 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-950 border border-amber-200 text-xs font-extrabold shrink-0"
                   title="Преземи моментална GPS локација"
                 >
                   <Crosshair className="w-4 h-4" />
@@ -1393,7 +1400,7 @@ export default function CommercialistWorkspace({
                   setManualOrderPos(e.target.value.replace(/[^\d]/g, ''))
                 }
                 placeholder={`1 - ${manualDraftStoreIds.length + 1}`}
-                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white"
+                className="w-full rounded-xl border border-slate-300 px-3 py-1.5 text-sm bg-white"
               />
             </div>
           </div>
@@ -1418,32 +1425,32 @@ export default function CommercialistWorkspace({
           </div>
         </form>
 
-        <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-2 shadow-sm">
+        <div className="bg-white rounded-2xl border border-slate-200 p-3 space-y-1.5 shadow-sm">
           <div className="text-xs font-extrabold text-slate-700">
             Дуќани во новата рута ({manualDraftStoreIds.length}):
           </div>
           {manualDraftStoreIds.length === 0 ? (
-            <div className="text-xs text-slate-500 py-3">
+            <div className="text-xs text-slate-500 py-2">
               Сè уште нема додадено дуќани во новата рута.
             </div>
           ) : (
-            <div className="space-y-2">
+            <div className="space-y-1.5">
               {manualDraftStoreIds.map((id, idx) => {
                 const st: any = storeById.get(id);
                 if (!st) return null;
                 return (
                   <div
                     key={`${id}-${idx}`}
-                    className="rounded-xl border border-slate-200 p-3 flex items-center justify-between gap-2"
+                    className="rounded-xl border border-slate-200 px-3 py-1.5 flex items-center justify-between gap-2"
                   >
                     <div className="min-w-0">
-                      <div className="text-sm font-extrabold text-slate-900">
+                      <div className="text-xs font-extrabold text-slate-900">
                         #{idx + 1} [{st.code || 'Без шифра'}] {st.name}
                       </div>
-                      <div className="text-xs text-slate-500">
+                      <div className="text-[11px] text-slate-500">
                         Тел: {st.phone || 'нема'} • Лок: {st.location || 'нема'}
                       </div>
-                      {renderStoreMissingInfoAlert(st, '')}
+                      {renderStoreMissingInfoAlert(st)}
                     </div>
                     <button
                       type="button"
@@ -1452,7 +1459,7 @@ export default function CommercialistWorkspace({
                           prev.filter((_, i) => i !== idx)
                         )
                       }
-                      className="p-2 rounded-lg bg-rose-50 text-rose-700 hover:bg-rose-100"
+                      className="p-1.5 rounded-lg bg-rose-50 text-rose-700 hover:bg-rose-100"
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>
@@ -1473,8 +1480,8 @@ export default function CommercialistWorkspace({
     const unselectedIds = createPoolIds.filter((id) => !selectedSet.has(id));
 
     return (
-      <div className="space-y-4">
-        <div className="bg-white rounded-2xl border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-2 shadow-sm">
+      <div className="space-y-3">
+        <div className="bg-white rounded-2xl border border-slate-200 px-4 py-3 flex flex-wrap items-center justify-between gap-2 shadow-sm">
           <div>
             <h2 className="text-base font-extrabold text-slate-900">
               Уредување на рута ({createComm || 'Сите'} • {createDay || 'Сите'})
@@ -1488,7 +1495,7 @@ export default function CommercialistWorkspace({
             <button
               type="button"
               onClick={() => setFullRouteMapIds([...createSelectedIds])}
-              className="px-3 py-2 rounded-xl bg-sky-50 hover:bg-sky-100 text-sky-900 border border-sky-200 text-xs font-extrabold inline-flex items-center gap-1.5"
+              className="px-3 py-1.5 rounded-xl bg-sky-50 hover:bg-sky-100 text-sky-900 border border-sky-200 text-xs font-extrabold inline-flex items-center gap-1.5"
             >
               <MapIcon className="w-4 h-4" />
               Види ја цела рута на мапа
@@ -1496,22 +1503,22 @@ export default function CommercialistWorkspace({
             <button
               type="button"
               onClick={() => setScreen('create_select')}
-              className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold"
+              className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold"
             >
               Смени филтер
             </button>
             <button
               type="button"
               onClick={() => setScreen('menu')}
-              className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold"
+              className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold"
             >
               Мени
             </button>
           </div>
         </div>
 
-        <div className="bg-white rounded-2xl border border-slate-200 p-3 flex flex-wrap items-center justify-between gap-2 shadow-sm">
-          <div className="flex flex-wrap items-center gap-2">
+        <div className="bg-white rounded-2xl border border-slate-200 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 shadow-sm">
+          <div className="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
               onClick={handleCreateSelectAll}
@@ -1540,7 +1547,7 @@ export default function CommercialistWorkspace({
             <button
               type="button"
               onClick={handleSavePermanentOnly}
-              className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-900 text-white text-xs font-extrabold inline-flex items-center gap-1.5"
+              className="px-3.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-900 text-white text-xs font-extrabold inline-flex items-center gap-1.5"
             >
               <Save className="w-3.5 h-3.5" />
               Зачувај рута
@@ -1548,7 +1555,7 @@ export default function CommercialistWorkspace({
             <button
               type="button"
               onClick={handleActivateCreatedRoute}
-              className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold inline-flex items-center gap-1.5"
+              className="px-4 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold inline-flex items-center gap-1.5"
             >
               <CheckCircle2 className="w-4 h-4" />
               Зачувај и активирај рута
@@ -1565,7 +1572,7 @@ export default function CommercialistWorkspace({
             value={createSearchInput}
             onChange={(e) => setCreateSearchInput(e.target.value)}
             placeholder="Напиши шифра (пр. Asstor) или име на дуќан..."
-            className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white"
+            className="w-full rounded-xl border border-slate-300 px-3 py-1.5 text-sm bg-white"
           />
           {createSearchInput.trim() && (
             <IzborPodruznicaLista
@@ -1576,18 +1583,36 @@ export default function CommercialistWorkspace({
           )}
         </div>
 
-        <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-2.5 shadow-sm">
-          <div className="text-xs font-extrabold text-emerald-800 uppercase tracking-wide">
-            Селектирани за рута ({createSelectedIds.length}) — смени реден број
-            директно (1..{createSelectedIds.length})
+        <div className="bg-white rounded-2xl border border-slate-200 p-3 space-y-2 shadow-sm">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="text-xs font-extrabold text-emerald-800 uppercase tracking-wide">
+              Селектирани за рута ({createSelectedIds.length}) — смени реден број
+              (1..{createSelectedIds.length})
+            </div>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={handleCreateSelectAll}
+                className="px-2.5 py-1 rounded-lg bg-emerald-100 hover:bg-emerald-200 text-emerald-950 text-[11px] font-extrabold"
+              >
+                Селектирај сите
+              </button>
+              <button
+                type="button"
+                onClick={handleCreateDeselectAll}
+                className="px-2.5 py-1 rounded-lg bg-rose-100 hover:bg-rose-200 text-rose-900 text-[11px] font-extrabold"
+              >
+                Отселектирај сите
+              </button>
+            </div>
           </div>
 
           {createSelectedIds.length === 0 ? (
-            <div className="text-xs text-slate-500 py-4 text-center border border-dashed border-slate-200 rounded-xl">
+            <div className="text-xs text-slate-500 py-3 text-center border border-dashed border-slate-200 rounded-xl">
               Нема селектирани дуќани во рутата.
             </div>
           ) : (
-            <div className="space-y-2">
+            <div className="space-y-1.5">
               {createSelectedIds.map((id, idx) => {
                 const st: any = storeById.get(id);
                 if (!st) return null;
@@ -1595,14 +1620,20 @@ export default function CommercialistWorkspace({
                   createPosDrafts[idx] !== undefined
                     ? createPosDrafts[idx]
                     : String(idx + 1);
-                const noteText = getNoteValue(String(st.id));
 
                 return (
                   <div
                     key={`${id}-${idx}`}
-                    className="rounded-xl border border-emerald-200 bg-emerald-50/30 p-3 flex items-center justify-between gap-3"
+                    className="rounded-xl border border-emerald-200 bg-emerald-50/30 px-3 py-1.5 flex items-center justify-between gap-2"
                   >
-                    <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <input
+                        type="checkbox"
+                        checked={true}
+                        onChange={() => toggleCreateStore(id)}
+                        aria-label={`Селектиран ${st.name || 'дуќан'}`}
+                        className="w-4 h-4 rounded border-emerald-400 text-emerald-600 shrink-0"
+                      />
                       <input
                         type="text"
                         inputMode="numeric"
@@ -1611,25 +1642,27 @@ export default function CommercialistWorkspace({
                         onChange={(e) =>
                           applyCreatePositionChange(idx, e.target.value)
                         }
-                        className="w-12 text-center rounded-lg border border-emerald-400 bg-white px-1.5 py-1 text-xs font-extrabold text-emerald-950 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                        className="w-10 text-center rounded-lg border border-emerald-400 bg-white px-1 py-0.5 text-xs font-extrabold text-emerald-950 focus:outline-none focus:ring-2 focus:ring-emerald-500 shrink-0"
                       />
                       <div className="min-w-0">
-                        <div className="text-sm font-bold text-slate-900 truncate">
+                        <div className="text-xs font-bold text-slate-900 truncate">
                           [{st.code || 'Без шифра'}] {st.name || 'Дуќан'}
+                          {(st.address || st.city || st.location) && (
+                            <span className="text-slate-500 font-normal ml-1.5">
+                              • {st.address || st.city || st.location}
+                            </span>
+                          )}
                         </div>
-                        <div className="text-xs text-slate-500 truncate">
-                          {st.address || st.city || st.location || ''}
-                        </div>
-                        {renderStoreMissingInfoAlert(st, noteText)}
+                        {renderStoreMissingInfoAlert(st)}
                       </div>
                     </div>
 
                     <button
                       type="button"
                       onClick={() => toggleCreateStore(id)}
-                      className="px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold shrink-0"
+                      className="px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-bold shrink-0"
                     >
-                      Отстрани
+                      Отселектирај
                     </button>
                   </div>
                 );
@@ -1639,35 +1672,54 @@ export default function CommercialistWorkspace({
         </div>
 
         {unselectedIds.length > 0 && (
-          <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-2.5 shadow-sm">
-            <div className="text-xs font-extrabold text-slate-600 uppercase tracking-wide">
-              Неселектирани дуќани ({unselectedIds.length})
+          <div className="bg-white rounded-2xl border border-slate-200 p-3 space-y-1.5 shadow-sm">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs font-extrabold text-slate-600 uppercase tracking-wide">
+                Неселектирани дуќани ({unselectedIds.length})
+              </div>
+              <button
+                type="button"
+                onClick={handleCreateSelectAll}
+                className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 text-[11px] font-extrabold"
+              >
+                Селектирај ги сите
+              </button>
             </div>
-            <div className="space-y-2">
+            <div className="space-y-1.5">
               {unselectedIds.map((id) => {
                 const st: any = storeById.get(id);
                 if (!st) return null;
-                const noteText = getNoteValue(String(st.id));
                 return (
                   <div
                     key={id}
-                    className="rounded-xl border border-slate-200 bg-slate-50/60 p-3 flex items-center justify-between gap-3"
+                    className="rounded-xl border border-slate-200 bg-slate-50/60 px-3 py-1.5 flex items-center justify-between gap-2"
                   >
-                    <div className="min-w-0">
-                      <div className="text-sm font-semibold text-slate-800 truncate">
-                        [{st.code || 'Без шифра'}] {st.name || 'Дуќан'}
+                    <div className="flex items-center gap-2 min-w-0">
+                      <input
+                        type="checkbox"
+                        checked={false}
+                        onChange={() => toggleCreateStore(id)}
+                        aria-label={`Селектирај ${st.name || 'дуќан'}`}
+                        className="w-4 h-4 rounded border-slate-300 text-emerald-600 shrink-0"
+                      />
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold text-slate-800 truncate">
+                          [{st.code || 'Без шифра'}] {st.name || 'Дуќан'}
+                          {(st.address || st.city || st.location) && (
+                            <span className="text-slate-500 font-normal ml-1.5">
+                              • {st.address || st.city || st.location}
+                            </span>
+                          )}
+                        </div>
+                        {renderStoreMissingInfoAlert(st)}
                       </div>
-                      <div className="text-xs text-slate-500 truncate">
-                        {st.address || st.city || st.location || ''}
-                      </div>
-                      {renderStoreMissingInfoAlert(st, noteText)}
                     </div>
                     <button
                       type="button"
                       onClick={() => toggleCreateStore(id)}
-                      className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shrink-0"
+                      className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold shrink-0"
                     >
-                      + Додај во рута
+                      + Селектирај
                     </button>
                   </div>
                 );
@@ -1685,8 +1737,8 @@ export default function CommercialistWorkspace({
   const hasMultipleBatches = activeBatches.length > 1;
 
   return (
-    <div className="space-y-4">
-      <div className="bg-white rounded-2xl border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-2 shadow-sm">
+    <div className="space-y-3">
+      <div className="bg-white rounded-2xl border border-slate-200 px-4 py-3 flex flex-wrap items-center justify-between gap-2 shadow-sm">
         <div>
           <h2 className="text-base font-extrabold text-slate-900">
             Рута ({commKey})
@@ -1699,7 +1751,7 @@ export default function CommercialistWorkspace({
           <button
             type="button"
             onClick={() => setFullRouteMapIds([...activeStoreIds])}
-            className="px-3 py-2 rounded-xl bg-sky-50 hover:bg-sky-100 text-sky-900 border border-sky-200 text-xs font-extrabold inline-flex items-center gap-1.5"
+            className="px-3 py-1.5 rounded-xl bg-sky-50 hover:bg-sky-100 text-sky-900 border border-sky-200 text-xs font-extrabold inline-flex items-center gap-1.5"
           >
             <MapIcon className="w-4 h-4" />
             Види ја цела рута на мапа
@@ -1707,7 +1759,7 @@ export default function CommercialistWorkspace({
           <button
             type="button"
             onClick={onRefresh}
-            className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold inline-flex items-center gap-1.5"
+            className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold inline-flex items-center gap-1.5"
           >
             <RefreshCw
               className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`}
@@ -1717,14 +1769,14 @@ export default function CommercialistWorkspace({
           <button
             type="button"
             onClick={() => setScreen('menu')}
-            className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold"
+            className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold"
           >
             Мени
           </button>
           <button
             type="button"
             onClick={onLogout}
-            className="px-3 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold inline-flex items-center gap-1.5"
+            className="px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold inline-flex items-center gap-1.5"
           >
             <LogOut className="w-3.5 h-3.5" />
             Одјави се
@@ -1732,8 +1784,8 @@ export default function CommercialistWorkspace({
         </div>
       </div>
 
-      <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3 shadow-sm">
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+      <div className="bg-white rounded-2xl border border-slate-200 p-3 space-y-2.5 shadow-sm">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
           <div>
             <label className="block text-xs font-bold text-slate-700 mb-1">
               Комерцијалист
@@ -1741,7 +1793,7 @@ export default function CommercialistWorkspace({
             <select
               value={routeComm}
               onChange={(e) => setRouteComm(e.target.value)}
-              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white"
+              className="w-full rounded-xl border border-slate-300 px-3 py-1.5 text-sm bg-white"
             >
               <option value="">-- Избери комерцијалист --</option>
               {commercialistsList.map((c) => (
@@ -1759,7 +1811,7 @@ export default function CommercialistWorkspace({
             <select
               value={routeDay}
               onChange={(e) => setRouteDay(e.target.value)}
-              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white"
+              className="w-full rounded-xl border border-slate-300 px-3 py-1.5 text-sm bg-white"
             >
               <option value="">-- Сите денови --</option>
               {daysList.map((d) => (
@@ -1776,7 +1828,7 @@ export default function CommercialistWorkspace({
             <button
               type="button"
               onClick={() => handleStartOrContinueNavigation(activeStoreIds)}
-              className="px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-extrabold inline-flex items-center gap-2 shadow-sm"
+              className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-extrabold inline-flex items-center gap-2 shadow-sm"
             >
               <Navigation className="w-4 h-4" />
               {hasMultipleBatches && navStarted
@@ -1789,7 +1841,7 @@ export default function CommercialistWorkspace({
             <button
               type="button"
               onClick={handleApplySuggestedOrderToActive}
-              className="px-3.5 py-2.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-900 border border-indigo-200 text-xs font-extrabold inline-flex items-center gap-1.5"
+              className="px-3.5 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-900 border border-indigo-200 text-xs font-extrabold inline-flex items-center gap-1.5"
             >
               <Sparkles className="w-4 h-4" />
               Предложи рута
@@ -1797,7 +1849,7 @@ export default function CommercialistWorkspace({
           </div>
 
           {hasMultipleBatches && (
-            <span className="text-xs font-semibold text-amber-800 bg-amber-50 border border-amber-200 px-3 py-1.5 rounded-xl">
+            <span className="text-xs font-semibold text-amber-800 bg-amber-50 border border-amber-200 px-3 py-1 rounded-xl">
               Рутата има {activeStoreIds.length} точки и се отвора во делови по{' '}
               {ROUTE_CHUNK_SIZE} точки ({activeBatches.length} дела; тековен
               дел: {currentBatch.length} точки).
@@ -1807,7 +1859,7 @@ export default function CommercialistWorkspace({
       </div>
 
       {activeStoreIds.length === 0 ? (
-        <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center space-y-2 shadow-sm">
+        <div className="bg-white rounded-2xl border border-slate-200 p-6 text-center space-y-1.5 shadow-sm">
           <div className="text-sm font-bold text-slate-700">
             Нема дуќани за избраниот комерцијалист / ден.
           </div>
@@ -1817,7 +1869,7 @@ export default function CommercialistWorkspace({
           </div>
         </div>
       ) : (
-        <div className="space-y-3">
+        <div className="space-y-2">
           {activeStoreIds.map((storeId, idx) => {
             const st: any = storeById.get(storeId);
             if (!st) return null;
@@ -1839,10 +1891,10 @@ export default function CommercialistWorkspace({
             return (
               <div
                 key={`${storeId}-${idx}`}
-                className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3 shadow-sm"
+                className="bg-white rounded-2xl border border-slate-200 px-3.5 py-2.5 space-y-2 shadow-sm"
               >
                 <div className="flex items-start justify-between gap-2">
-                  <div className="flex items-start gap-2.5">
+                  <div className="flex items-start gap-2 min-w-0">
                     <input
                       type="text"
                       inputMode="numeric"
@@ -1851,54 +1903,54 @@ export default function CommercialistWorkspace({
                       onChange={(e) =>
                         applyActivePositionChange(idx, e.target.value)
                       }
-                      className="w-11 text-center rounded-xl border border-blue-300 bg-blue-50/60 px-1.5 py-1 text-xs font-extrabold text-blue-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      className="w-10 text-center rounded-xl border border-blue-300 bg-blue-50/60 px-1 py-0.5 text-xs font-extrabold text-blue-900 focus:outline-none focus:ring-2 focus:ring-blue-500 shrink-0"
                     />
-                    <div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-base font-extrabold text-slate-900">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-sm font-extrabold text-slate-900">
                           {st.name || 'Дуќан'}
                         </span>
-                        <span className="text-xs font-bold px-2 py-0.5 rounded-md bg-slate-100 text-slate-700">
+                        <span className="text-[11px] font-bold px-2 py-0.5 rounded-md bg-slate-100 text-slate-700">
                           Шифра: {st.code || 'нема'}
                         </span>
                         {visitInfo.status === 'completed' && (
-                          <span className="text-xs font-extrabold px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800">
+                          <span className="text-[11px] font-extrabold px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800">
                             Завршено
                           </span>
                         )}
                         {visitInfo.status === 'delayed' && (
-                          <span className="text-xs font-extrabold px-2 py-0.5 rounded-md bg-rose-100 text-rose-800">
+                          <span className="text-[11px] font-extrabold px-2 py-0.5 rounded-md bg-rose-100 text-rose-800">
                             Одложено
                             {visitInfo.reason ? ` (${visitInfo.reason})` : ''}
                           </span>
                         )}
                       </div>
                       {(st.address || st.city || st.location) && (
-                        <div className="text-xs text-slate-500 mt-0.5 flex items-center gap-1">
+                        <div className="text-xs text-slate-500 mt-0.5 flex items-center gap-1 truncate">
                           <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                          <span>
+                          <span className="truncate">
                             {st.address || st.city || st.location}
                             {hasCoords ? ' (GPS)' : ''}
                           </span>
                         </div>
                       )}
-                      {renderStoreMissingInfoAlert(st, noteText)}
+                      {renderStoreMissingInfoAlert(st)}
                     </div>
                   </div>
                 </div>
 
                 {noteText && (
-                  <div className="rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 text-xs text-amber-950">
+                  <div className="rounded-xl bg-amber-50 border border-amber-200 px-3 py-1.5 text-xs text-amber-950">
                     <span className="font-bold">Забелешка: </span>
                     {noteText}
                   </div>
                 )}
 
-                <div className="flex flex-wrap items-center gap-2 pt-1">
+                <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
                   {phone ? (
                     <a
                       href={cleanPhoneHref(phone)}
-                      className="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5"
+                      className="px-2.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1"
                     >
                       <Phone className="w-3.5 h-3.5" />
                       Повикај ({phone})
@@ -1910,7 +1962,7 @@ export default function CommercialistWorkspace({
                         setEditingPhoneStoreId(st.id);
                         setPhoneInputDraft('');
                       }}
-                      className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold inline-flex items-center gap-1.5"
+                      className="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold inline-flex items-center gap-1"
                     >
                       <Phone className="w-3.5 h-3.5" />
                       Додади телефон
@@ -1921,13 +1973,13 @@ export default function CommercialistWorkspace({
                     <button
                       type="button"
                       onClick={() => launchExternalUrl(singleNavUrl)}
-                      className="px-3 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold inline-flex items-center gap-1.5"
+                      className="px-2.5 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold inline-flex items-center gap-1"
                     >
                       <Navigation className="w-3.5 h-3.5" />
                       Навигација
                     </button>
                   ) : (
-                    <span className="px-3 py-2 rounded-xl bg-slate-100 text-slate-400 text-xs font-semibold inline-flex items-center gap-1.5">
+                    <span className="px-2.5 py-1.5 rounded-xl bg-slate-100 text-slate-400 text-xs font-semibold inline-flex items-center gap-1">
                       <Navigation className="w-3.5 h-3.5" />
                       Нема локација
                     </span>
@@ -1938,11 +1990,11 @@ export default function CommercialistWorkspace({
                       type="button"
                       disabled={gpsLoadingStoreId === st.id}
                       onClick={() => handleCaptureCurrentGps(st)}
-                      className="px-3 py-2 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-950 text-xs font-extrabold inline-flex items-center gap-1.5"
+                      className="px-2.5 py-1.5 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-950 text-xs font-extrabold inline-flex items-center gap-1"
                     >
                       <Crosshair className="w-3.5 h-3.5" />
                       {gpsLoadingStoreId === st.id
-                        ? 'Се презема локација...'
+                        ? 'Се презема...'
                         : 'Додади локација'}
                     </button>
                   )}
@@ -1950,7 +2002,7 @@ export default function CommercialistWorkspace({
                   <button
                     type="button"
                     onClick={() => openNoteModalForStore(String(st.id))}
-                    className="px-3 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 text-xs font-bold inline-flex items-center gap-1.5"
+                    className="px-2.5 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 text-xs font-bold inline-flex items-center gap-1"
                   >
                     <MessageSquarePlus className="w-3.5 h-3.5" />
                     {noteText ? 'Измени забелешка' : 'Додади забелешка'}
@@ -1963,7 +2015,7 @@ export default function CommercialistWorkspace({
                         setEditingCodeStoreId(st.id);
                         setCodeInputDraft('');
                       }}
-                      className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold"
+                      className="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold"
                     >
                       Додади шифра
                     </button>
@@ -1971,18 +2023,18 @@ export default function CommercialistWorkspace({
                 </div>
 
                 {editingPhoneStoreId === st.id && (
-                  <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center gap-2">
+                  <div className="pt-1.5 border-t border-slate-100 flex flex-wrap items-center gap-2">
                     <input
                       type="tel"
                       value={phoneInputDraft}
                       onChange={(e) => setPhoneInputDraft(e.target.value)}
                       placeholder="Внеси телефонски број..."
-                      className="flex-1 min-w-[180px] rounded-xl border border-slate-300 px-3 py-2 text-xs bg-white"
+                      className="flex-1 min-w-[180px] rounded-xl border border-slate-300 px-3 py-1.5 text-xs bg-white"
                     />
                     <button
                       type="button"
                       onClick={() => handleSavePhone(st)}
-                      className="px-3 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold"
+                      className="px-3 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-bold"
                     >
                       Зачувај телефон
                     </button>
@@ -1992,7 +2044,7 @@ export default function CommercialistWorkspace({
                         setEditingPhoneStoreId(null);
                         setPhoneInputDraft('');
                       }}
-                      className="px-3 py-2 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold"
+                      className="px-3 py-1.5 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold"
                     >
                       Откажи
                     </button>
@@ -2000,18 +2052,18 @@ export default function CommercialistWorkspace({
                 )}
 
                 {editingCodeStoreId === st.id && (
-                  <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center gap-2">
+                  <div className="pt-1.5 border-t border-slate-100 flex flex-wrap items-center gap-2">
                     <input
                       type="text"
                       value={codeInputDraft}
                       onChange={(e) => setCodeInputDraft(e.target.value)}
                       placeholder="Внеси шифра на дуќанот..."
-                      className="flex-1 min-w-[180px] rounded-xl border border-slate-300 px-3 py-2 text-xs bg-white"
+                      className="flex-1 min-w-[180px] rounded-xl border border-slate-300 px-3 py-1.5 text-xs bg-white"
                     />
                     <button
                       type="button"
                       onClick={() => handleSaveCode(st)}
-                      className="px-3 py-2 rounded-xl bg-blue-600 text-white text-xs font-bold"
+                      className="px-3 py-1.5 rounded-xl bg-blue-600 text-white text-xs font-bold"
                     >
                       Зачувај шифра
                     </button>
@@ -2021,14 +2073,14 @@ export default function CommercialistWorkspace({
                         setEditingCodeStoreId(null);
                         setCodeInputDraft('');
                       }}
-                      className="px-3 py-2 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold"
+                      className="px-3 py-1.5 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold"
                     >
                       Откажи
                     </button>
                   </div>
                 )}
 
-                <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center gap-2">
+                <div className="pt-1.5 border-t border-slate-100 flex flex-wrap items-center gap-1.5">
                   <button
                     type="button"
                     onClick={() =>
@@ -2037,7 +2089,7 @@ export default function CommercialistWorkspace({
                         [String(st.id)]: { status: 'completed' },
                       }))
                     }
-                    className={`px-3 py-1.5 rounded-xl text-xs font-bold border ${
+                    className={`px-3 py-1 rounded-xl text-xs font-bold border ${
                       visitInfo.status === 'completed'
                         ? 'bg-emerald-600 text-white border-emerald-600'
                         : 'bg-white text-emerald-700 border-emerald-300 hover:bg-emerald-50'
@@ -2058,7 +2110,7 @@ export default function CommercialistWorkspace({
                         },
                       }))
                     }
-                    className={`px-3 py-1.5 rounded-xl text-xs font-bold border ${
+                    className={`px-3 py-1 rounded-xl text-xs font-bold border ${
                       visitInfo.status === 'delayed'
                         ? 'bg-rose-600 text-white border-rose-600'
                         : 'bg-white text-rose-700 border-rose-300 hover:bg-rose-50'
@@ -2080,7 +2132,7 @@ export default function CommercialistWorkspace({
                           },
                         }))
                       }
-                      className="rounded-xl border border-rose-300 bg-rose-50 px-2.5 py-1.5 text-xs font-semibold text-rose-900"
+                      className="rounded-xl border border-rose-300 bg-rose-50 px-2.5 py-1 text-xs font-semibold text-rose-900"
                     >
                       {DELAY_REASONS.map((r) => (
                         <option key={r} value={r}>
