@@ -3,6 +3,12 @@ import { Navigation, AlertCircle, Check, Minus } from 'lucide-react';
 import type { StoreRecord } from '../types/store';
 import { getMissingStoreFields } from '../komercijalist-ruta/commRouteStorage';
 
+const NOT_VISITED_OPTIONS = [
+  'Блокиран',
+  'Се слушнав тел',
+  'Немам време',
+] as const;
+
 interface RutaStoreCardProps {
   store: StoreRecord;
   index: number;
@@ -12,6 +18,7 @@ interface RutaStoreCardProps {
   singleMapsUrl: string | null;
   onPositionChange: (fromIdx: number, rawValue: string) => void;
   onToggleCompleted: (storeId: string) => void;
+  onSaveNotVisitedReason: (storeId: string, reasonText: string) => void;
   onOpenNavigation: (url: string | null) => void;
   onOpenNoteModal: (store: StoreRecord) => void;
 }
@@ -25,15 +32,33 @@ export default function RutaStoreCard({
   singleMapsUrl,
   onPositionChange,
   onToggleCompleted,
+  onSaveNotVisitedReason,
   onOpenNavigation,
   onOpenNoteModal,
 }: RutaStoreCardProps) {
   const [optionsOpen, setOptionsOpen] = useState<boolean>(false);
+  const [otherOpen, setOtherOpen] = useState<boolean>(false);
+  const [otherText, setOtherText] = useState<string>('');
 
   const st: any = store;
   const posVal =
     posDraftValue !== undefined ? posDraftValue : String(index + 1);
   const missingFields = getMissingStoreFields(st);
+
+  const handleQuickReason = (reason: string) => {
+    onSaveNotVisitedReason(String(st.id), reason);
+    setOtherOpen(false);
+    setOptionsOpen(false);
+  };
+
+  const handleSaveOther = () => {
+    const clean = otherText.trim();
+    if (!clean) return;
+    onSaveNotVisitedReason(String(st.id), `Останато: ${clean}`);
+    setOtherText('');
+    setOtherOpen(false);
+    setOptionsOpen(false);
+  };
 
   return (
     <div
@@ -139,17 +164,45 @@ export default function RutaStoreCard({
       </div>
 
       {optionsOpen && (
-        <div className="pt-1 border-t border-slate-100 flex items-center justify-between gap-2 text-[11px] text-slate-600">
-          <span>
-            Реден број: <b>#{index + 1}</b>
-          </span>
-          <button
-            type="button"
-            onClick={() => setOptionsOpen(false)}
-            className="px-2 py-0.5 rounded bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold"
-          >
-            Затвори
-          </button>
+        <div className="pt-1.5 border-t border-slate-100 space-y-1.5">
+          <div className="flex flex-wrap gap-1">
+            {NOT_VISITED_OPTIONS.map((opt) => (
+              <button
+                key={opt}
+                type="button"
+                onClick={() => handleQuickReason(opt)}
+                className="px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-900 border border-rose-200 text-[11px] font-bold"
+              >
+                {opt}
+              </button>
+            ))}
+            <button
+              type="button"
+              onClick={() => setOtherOpen((prev) => !prev)}
+              className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-200 text-[11px] font-bold"
+            >
+              Останато
+            </button>
+          </div>
+
+          {otherOpen && (
+            <div className="flex items-center gap-1.5">
+              <input
+                type="text"
+                value={otherText}
+                onChange={(e) => setOtherText(e.target.value)}
+                placeholder="Напиши објаснување..."
+                className="flex-1 rounded-lg border border-slate-300 px-2 py-1 text-[11px] bg-white focus:outline-none focus:border-blue-500"
+              />
+              <button
+                type="button"
+                onClick={handleSaveOther}
+                className="px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-extrabold shrink-0"
+              >
+                Зачувај
+              </button>
+            </div>
+          )}
         </div>
       )}
     </div>
