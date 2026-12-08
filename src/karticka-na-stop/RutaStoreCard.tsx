@@ -62,14 +62,14 @@ export default function RutaStoreCard({
 
   return (
     <div
-      className={`rounded-xl border px-2.5 py-1.5 space-y-1 shadow-sm transition ${
+      className={`rounded-lg border px-2 py-1 space-y-0.5 shadow-2xs transition ${
         isCompleted
           ? 'bg-emerald-50/50 border-emerald-200'
           : 'bg-white border-slate-200'
       }`}
     >
       <div className="flex items-start justify-between gap-1.5">
-        <div className="min-w-0 flex-1 space-y-1">
+        <div className="min-w-0 flex-1 space-y-0.5">
           <div className="flex items-center gap-1.5 min-w-0">
             <input
               type="text"
@@ -77,7 +77,7 @@ export default function RutaStoreCard({
               aria-label={`Реден број за денес ${st?.name || 'дуќан'}`}
               value={posVal}
               onChange={(e) => onPositionChange(index, e.target.value)}
-              className="w-7 h-7 text-center rounded-lg border border-blue-300 bg-blue-50/40 text-xs font-extrabold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500 shrink-0"
+              className="w-6 h-6 text-center rounded-md border border-blue-300 bg-blue-50/40 text-[11px] font-extrabold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500 shrink-0 leading-none"
             />
             <div
               className={`text-xs font-extrabold truncate leading-tight ${
@@ -94,23 +94,23 @@ export default function RutaStoreCard({
           </div>
 
           {noteValue && (
-            <div className="text-[10px] font-semibold text-blue-700 truncate leading-tight">
+            <div className="text-[10px] font-semibold text-blue-700 truncate leading-none">
               Забелешка: {noteValue}
             </div>
           )}
 
           {missingFields.length > 0 && (
-            <div className="rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-bold text-amber-950 leading-tight">
+            <div className="rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-bold text-amber-950 leading-none">
               Недостасува: {missingFields.join(', ')}.
             </div>
           )}
 
-          <div className="flex items-center gap-1 pt-0.5">
+          <div className="flex items-center gap-1">
             <button
               type="button"
               onClick={() => onToggleCompleted(String(st.id))}
               aria-label="Завршено"
-              className={`w-7 h-7 rounded-lg border flex items-center justify-center shrink-0 transition ${
+              className={`w-6 h-6 rounded-md border flex items-center justify-center shrink-0 transition ${
                 isCompleted
                   ? 'bg-emerald-600 border-emerald-700 text-white'
                   : 'bg-emerald-50 hover:bg-emerald-100 border-emerald-200 text-emerald-800'
@@ -123,7 +123,7 @@ export default function RutaStoreCard({
               type="button"
               onClick={() => setOptionsOpen((prev) => !prev)}
               aria-label="Опции"
-              className={`w-7 h-7 rounded-lg border flex items-center justify-center shrink-0 transition ${
+              className={`w-6 h-6 rounded-md border flex items-center justify-center shrink-0 transition ${
                 optionsOpen
                   ? 'bg-rose-600 border-rose-700 text-white'
                   : 'bg-rose-50 hover:bg-rose-100 border-rose-200 text-rose-600'
@@ -139,7 +139,7 @@ export default function RutaStoreCard({
             type="button"
             onClick={() => onOpenNavigation(singleMapsUrl)}
             aria-label="Навигација"
-            className={`w-7 h-7 rounded-lg border flex items-center justify-center shrink-0 transition ${
+            className={`w-6 h-6 rounded-md border flex items-center justify-center shrink-0 transition ${
               singleMapsUrl
                 ? 'bg-blue-600 hover:bg-blue-700 border-blue-700 text-white'
                 : 'bg-slate-100 border-slate-200 text-slate-400'
@@ -152,7 +152,7 @@ export default function RutaStoreCard({
             type="button"
             onClick={() => onOpenNoteModal(store)}
             aria-label="Забелешка"
-            className={`w-7 h-7 rounded-lg border flex items-center justify-center shrink-0 transition ${
+            className={`w-6 h-6 rounded-md border flex items-center justify-center shrink-0 transition ${
               noteValue
                 ? 'bg-amber-500 hover:bg-amber-600 border-amber-600 text-white'
                 : 'bg-amber-50 hover:bg-amber-100 border-amber-200 text-amber-800'
@@ -164,14 +164,14 @@ export default function RutaStoreCard({
       </div>
 
       {optionsOpen && (
-        <div className="pt-1.5 border-t border-slate-100 space-y-1.5">
+        <div className="pt-1 border-t border-slate-100 space-y-1">
           <div className="flex flex-wrap gap-1">
             {NOT_VISITED_OPTIONS.map((opt) => (
               <button
                 key={opt}
                 type="button"
                 onClick={() => handleQuickReason(opt)}
-                className="px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-900 border border-rose-200 text-[11px] font-bold"
+                className="px-2 py-0.5 rounded-md bg-rose-50 hover:bg-rose-100 text-rose-900 border border-rose-200 text-[10px] font-bold"
               >
                 {opt}
               </button>
@@ -179,25 +179,25 @@ export default function RutaStoreCard({
             <button
               type="button"
               onClick={() => setOtherOpen((prev) => !prev)}
-              className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-200 text-[11px] font-bold"
+              className="px-2 py-0.5 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-200 text-[10px] font-bold"
             >
               Останато
             </button>
           </div>
 
           {otherOpen && (
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-1">
               <input
                 type="text"
                 value={otherText}
                 onChange={(e) => setOtherText(e.target.value)}
                 placeholder="Напиши објаснување..."
-                className="flex-1 rounded-lg border border-slate-300 px-2 py-1 text-[11px] bg-white focus:outline-none focus:border-blue-500"
+                className="flex-1 rounded-md border border-slate-300 px-2 py-0.5 text-[10px] bg-white focus:outline-none focus:border-blue-500"
               />
               <button
                 type="button"
                 onClick={handleSaveOther}
-                className="px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-extrabold shrink-0"
+                className="px-2 py-0.5 rounded-md bg-blue-600 hover:bg-blue-700 text-white text-[10px] font-extrabold shrink-0"
               >
                 Зачувај
               </button>
