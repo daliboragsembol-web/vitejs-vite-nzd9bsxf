@@ -57,6 +57,7 @@ interface DriverWorkspaceProps {
   commNotes: CommercialistDeliveryNote[];
   isSyncing: boolean;
   onSaveRoute: (plan: DriverRoutePlan) => void;
+  onRecordActivity?: (entry: any) => void;
   onRefresh: () => void;
   onLogout: () => void;
   onNotify: (type: 'success' | 'error', text: string) => void;
