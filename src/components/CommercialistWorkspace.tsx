@@ -50,7 +50,6 @@ type CommScreen =
 const SAVED_COMM_ROUTES_KEY = 'ag_sembol_comm_saved_routes_v1';
 const DAILY_COMM_ROUTES_KEY = 'ag_sembol_comm_daily_routes_v1';
 const COMPLETED_COMM_STORES_KEY = 'ag_sembol_comm_completed_v1';
-const CALL_REQUIRED_TEXT = 'Јавување';
 
 const WEEKDAYS = [
   'Понеделник',
@@ -192,24 +191,6 @@ function calcDistanceKm(
   return 2 * R * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h));
 }
 
-function hasCallTag(text: string): boolean {
-  return text.toLowerCase().includes(CALL_REQUIRED_TEXT.toLowerCase());
-}
-
-function toggleCallTagInText(text: string, checked: boolean): string {
-  const parts = text
-    .split(',')
-    .map((p) => p.trim())
-    .filter(Boolean);
-  const withoutCall = parts.filter(
-    (p) => p.toLowerCase() !== CALL_REQUIRED_TEXT.toLowerCase()
-  );
-  if (checked) {
-    return [CALL_REQUIRED_TEXT, ...withoutCall].join(', ');
-  }
-  return withoutCall.join(', ');
-}
-
 export default function CommercialistWorkspace({
   user,
   stores,
@@ -249,12 +230,8 @@ export default function CommercialistWorkspace({
     Record<number, string>
   >({});
 
-  // Опции за дуќан (црвен минус квадрат доле лево): промена на локација, GPS, реден број
   const [openOptionsStoreId, setOpenOptionsStoreId] = useState<string | null>(
     null
-  );
-  const [locationDrafts, setLocationDrafts] = useState<Record<string, string>>(
-    {}
   );
   const [gpsLoadingStoreId, setGpsLoadingStoreId] = useState<string | null>(
     null
@@ -295,8 +272,7 @@ export default function CommercialistWorkspace({
   const [noteModalStoreId, setNoteModalStoreId] = useState<string | null>(null);
   const [noteModalText, setNoteModalText] = useState<string>('');
   const [noteModalPhone, setNoteModalPhone] = useState<string>('');
-  const [noteModalCallChecked, setNoteModalCallChecked] =
-    useState<boolean>(false);
+  const [noteModalLocation, setNoteModalLocation] = useState<string>('');
   const [draftNotes, setDraftNotes] = useState<Record<string, string>>({});
 
   const [navBatchIndex, setNavBatchIndex] = useState<number>(0);
@@ -592,49 +568,18 @@ export default function CommercialistWorkspace({
     });
   };
 
-  const applyStoreLocationValue = (st: StoreRecord, rawValue: string) => {
-    const normalizedLoc = normalizeLocationToDecimal(rawValue);
-    const updatedStore: StoreRecord = {
-      ...st,
-      location: normalizedLoc,
-    };
-    onUpdateStore(updatedStore);
-    setExtraCreatedStores((prev) =>
-      prev.map((item) => (item.id === st.id ? updatedStore : item))
-    );
-    setLocationDrafts((prev) => ({ ...prev, [st.id]: normalizedLoc }));
-    onNotify(
-      'success',
-      normalizedLoc
-        ? `Зачувана локација: ${normalizedLoc}`
-        : 'Локацијата е избришана.'
-    );
-  };
-
-  const handleCaptureCurrentGps = (st: StoreRecord) => {
+  const handleCaptureGpsForModal = () => {
     if (!navigator.geolocation) {
       onNotify('error', 'Уредот не поддржува GPS локација.');
       return;
     }
-
-    setGpsLoadingStoreId(st.id);
+    setGpsLoadingStoreId('modal');
     navigator.geolocation.getCurrentPosition(
       (pos) => {
         const decimalLoc = `${pos.coords.latitude}, ${pos.coords.longitude}`;
-        const updatedStore: StoreRecord = {
-          ...st,
-          location: decimalLoc,
-        };
-        onUpdateStore(updatedStore);
-        setExtraCreatedStores((prev) =>
-          prev.map((item) => (item.id === st.id ? updatedStore : item))
-        );
-        setLocationDrafts((prev) => ({ ...prev, [st.id]: decimalLoc }));
+        setNoteModalLocation(decimalLoc);
         setGpsLoadingStoreId(null);
-        onNotify(
-          'success',
-          `Внесена моментална локација (${decimalLoc}) во главната база.`
-        );
+        onNotify('success', `Преземена GPS локација: ${decimalLoc}`);
       },
       () => {
         setGpsLoadingStoreId(null);
@@ -655,9 +600,6 @@ export default function CommercialistWorkspace({
   };
 
   const handleSelectQuickNoteOption = (optionText: string) => {
-    if (optionText.toLowerCase() === CALL_REQUIRED_TEXT.toLowerCase()) {
-      setNoteModalCallChecked(true);
-    }
     setNoteModalText((prev) => {
       const current = prev.trim();
       if (!current) return optionText;
@@ -666,41 +608,42 @@ export default function CommercialistWorkspace({
     });
   };
 
-  const handleToggleCallCheckbox = (checked: boolean) => {
-    setNoteModalCallChecked(checked);
-    setNoteModalText((prev) => toggleCallTagInText(prev, checked));
-  };
-
   const handleSaveNoteFromModal = () => {
     if (!noteModalStoreId) return;
-    const finalNote = toggleCallTagInText(
-      noteModalText,
-      noteModalCallChecked
-    ).trim();
+    const finalNote = noteModalText.trim();
     const trimmedPhone = noteModalPhone.trim();
+    const normalizedLoc = normalizeLocationToDecimal(noteModalLocation);
     const st: any = storeById.get(noteModalStoreId);
 
     setDraftNotes((prev) => ({ ...prev, [noteModalStoreId]: finalNote }));
     onSaveCommNote(noteModalStoreId, commKey, finalNote);
 
-    if (st && trimmedPhone !== String(st?.phone || st?.tel || '').trim()) {
-      const updatedStore: StoreRecord = {
-        ...st,
-        phone: trimmedPhone,
-      };
-      onUpdateStore(updatedStore);
-      setExtraCreatedStores((prev) =>
-        prev.map((item) => (item.id === st.id ? updatedStore : item))
-      );
+    if (st) {
+      const phoneChanged =
+        trimmedPhone !== String(st?.phone || st?.tel || '').trim();
+      const locChanged =
+        normalizedLoc !== String(st?.location || '').trim();
+
+      if (phoneChanged || locChanged) {
+        const updatedStore: StoreRecord = {
+          ...st,
+          phone: trimmedPhone,
+          location: normalizedLoc,
+        };
+        onUpdateStore(updatedStore);
+        setExtraCreatedStores((prev) =>
+          prev.map((item) => (item.id === st.id ? updatedStore : item))
+        );
+      }
     }
 
     setNoteModalStoreId(null);
     setNoteModalText('');
     setNoteModalPhone('');
-    setNoteModalCallChecked(false);
+    setNoteModalLocation('');
     onNotify(
       'success',
-      finalNote || trimmedPhone
+      finalNote || trimmedPhone || normalizedLoc
         ? 'Зачувано.'
         : 'Забелешката е избришана.'
     );
@@ -970,7 +913,7 @@ export default function CommercialistWorkspace({
     if (missing.length === 0) return null;
 
     return (
-      <div className="rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-bold text-amber-950">
+      <div className="rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-bold text-amber-950 leading-tight">
         Недостасува: {missing.join(', ')}.
       </div>
     );
@@ -1166,17 +1109,29 @@ export default function CommercialistWorkspace({
             </div>
           </div>
 
-          <label className="flex items-center gap-2.5 rounded-xl border border-amber-200 bg-amber-50/70 px-3 py-2 cursor-pointer select-none">
-            <input
-              type="checkbox"
-              checked={noteModalCallChecked}
-              onChange={(e) => handleToggleCallCheckbox(e.target.checked)}
-              className="w-4 h-4 rounded border-amber-400 text-amber-600 focus:ring-amber-500"
-            />
-            <span className="text-xs font-extrabold text-amber-950">
-              Квадрат за јавување
-            </span>
-          </label>
+          <div className="space-y-1">
+            <label className="block text-xs font-bold text-slate-700">
+              Локација
+            </label>
+            <div className="flex items-center gap-1.5">
+              <input
+                type="text"
+                value={noteModalLocation}
+                onChange={(e) => setNoteModalLocation(e.target.value)}
+                placeholder="Координати или линк..."
+                className="flex-1 rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white focus:outline-none focus:border-blue-500"
+              />
+              <button
+                type="button"
+                disabled={gpsLoadingStoreId === 'modal'}
+                onClick={handleCaptureGpsForModal}
+                aria-label="GPS локација"
+                className="p-2.5 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-950 border border-amber-200 shrink-0"
+              >
+                <Crosshair className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
 
           <div className="space-y-1.5">
             <div className="text-xs font-bold text-slate-600">
@@ -1200,11 +1155,7 @@ export default function CommercialistWorkspace({
             rows={3}
             autoFocus
             value={noteModalText}
-            onChange={(e) => {
-              const val = e.target.value;
-              setNoteModalText(val);
-              setNoteModalCallChecked(hasCallTag(val));
-            }}
+            onChange={(e) => setNoteModalText(e.target.value)}
             placeholder="Внеси забелешка за денес..."
             className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white focus:outline-none focus:border-blue-500"
           />
@@ -1797,12 +1748,10 @@ export default function CommercialistWorkspace({
                       />
                       <div className="min-w-0">
                         <div className="text-xs font-bold text-slate-900 truncate">
-                          [{st.code || 'Без шифра'}] {st.name || 'Дуќан'}
-                          {(st.address || st.city || st.location) && (
-                            <span className="text-slate-500 font-normal ml-1.5">
-                              - {st.address || st.city || st.location}
-                            </span>
-                          )}
+                          <span className="text-[10px] font-semibold text-slate-600">
+                            [{st.code || 'Без шифра'}]
+                          </span>{' '}
+                          {st.name || 'Дуќан'}
                         </div>
                         {renderStoreMissingInfoAlert(st)}
                       </div>
@@ -1855,12 +1804,10 @@ export default function CommercialistWorkspace({
                       />
                       <div className="min-w-0">
                         <div className="text-xs font-semibold text-slate-800 truncate">
-                          [{st.code || 'Без шифра'}] {st.name || 'Дуќан'}
-                          {(st.address || st.city || st.location) && (
-                            <span className="text-slate-500 font-normal ml-1.5">
-                              - {st.address || st.city || st.location}
-                            </span>
-                          )}
+                          <span className="text-[10px] font-medium text-slate-500">
+                            [{st.code || 'Без шифра'}]
+                          </span>{' '}
+                          {st.name || 'Дуќан'}
                         </div>
                         {renderStoreMissingInfoAlert(st)}
                       </div>
@@ -2016,12 +1963,11 @@ export default function CommercialistWorkspace({
         </div>
       </div>
 
-      <div className="space-y-1.5">
+      <div className="space-y-1">
         {activeStoreIds.map((id, idx) => {
           const st: any = storeById.get(id);
           if (!st) return null;
           const noteVal = getNoteValue(id);
-          const isCallMarked = hasCallTag(noteVal);
           const isCompleted = completedStoreIds.includes(String(id));
           const posVal =
             activePosDrafts[idx] !== undefined
@@ -2029,46 +1975,46 @@ export default function CommercialistWorkspace({
               : String(idx + 1);
           const singleMapsUrl = buildSingleStopMapsUrl(id, storeById);
           const isOptionsOpen = openOptionsStoreId === String(st.id);
-          const locInputVal =
-            locationDrafts[st.id] !== undefined
-              ? locationDrafts[st.id]
-              : String(st?.location || '').trim();
 
           return (
             <div
               key={`${id}-${idx}`}
-              className={`rounded-xl border px-3 py-2 space-y-1.5 shadow-sm transition ${
+              className={`rounded-xl border px-2.5 py-1.5 space-y-1 shadow-sm transition ${
                 isCompleted
                   ? 'bg-emerald-50/50 border-emerald-200'
                   : 'bg-white border-slate-200'
               }`}
             >
-              <div className="flex items-start justify-between gap-2">
-                {/* Лева страна: инфо за дуќан + два квадрати доле лево (штикла за завршено и црвен минус за опции) */}
+              <div className="flex items-start justify-between gap-1.5">
+                {/* Лева страна: реден број во квадрат за менување + назив/шифра + два квадрати доле лево */}
                 <div className="min-w-0 flex-1 space-y-1">
                   <div className="flex items-center gap-1.5 min-w-0">
-                    <span className="text-xs font-extrabold text-blue-700 shrink-0">
-                      #{idx + 1}
-                    </span>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      aria-label={`Реден број за денес ${st.name || 'дуќан'}`}
+                      value={posVal}
+                      onChange={(e) =>
+                        applyActivePositionChange(idx, e.target.value)
+                      }
+                      className="w-7 h-7 text-center rounded-lg border border-blue-300 bg-blue-50/40 text-xs font-extrabold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500 shrink-0"
+                    />
                     <div
-                      className={`text-xs font-extrabold truncate ${
+                      className={`text-xs font-extrabold truncate leading-tight ${
                         isCompleted
                           ? 'line-through text-slate-500'
                           : 'text-slate-900'
                       }`}
                     >
-                      [{st.code || 'Без шифра'}] {st.name || 'Дуќан'}
+                      <span className="text-[10px] font-semibold text-slate-500">
+                        [{st.code || 'Без шифра'}]
+                      </span>{' '}
+                      {st.name || 'Дуќан'}
                     </div>
                   </div>
 
-                  {(st.address || st.city || st.location) && (
-                    <div className="text-[11px] text-slate-500 truncate">
-                      {st.address || st.city || st.location}
-                    </div>
-                  )}
-
                   {noteVal && (
-                    <div className="text-[11px] font-semibold text-blue-700 truncate">
+                    <div className="text-[10px] font-semibold text-blue-700 truncate leading-tight">
                       Забелешка: {noteVal}
                     </div>
                   )}
@@ -2076,47 +2022,39 @@ export default function CommercialistWorkspace({
                   {renderStoreMissingInfoAlert(st)}
 
                   {/* Два квадрати доле лево: штикла за завршено и црвен минус за опции */}
-                  <div className="flex items-center gap-1.5 pt-0.5">
+                  <div className="flex items-center gap-1 pt-0.5">
                     <button
                       type="button"
                       onClick={() => handleToggleCompletedStore(id)}
                       aria-label="Завршено"
-                      className={`w-8 h-8 rounded-lg border flex items-center justify-center shrink-0 transition ${
+                      className={`w-7 h-7 rounded-lg border flex items-center justify-center shrink-0 transition ${
                         isCompleted
                           ? 'bg-emerald-600 border-emerald-700 text-white'
                           : 'bg-emerald-50 hover:bg-emerald-100 border-emerald-200 text-emerald-800'
                       }`}
                     >
-                      <Check className="w-4 h-4" />
+                      <Check className="w-3.5 h-3.5" />
                     </button>
 
                     <button
                       type="button"
-                      onClick={() => {
-                        if (isOptionsOpen) {
-                          setOpenOptionsStoreId(null);
-                        } else {
-                          setOpenOptionsStoreId(String(st.id));
-                          setLocationDrafts((prev) => ({
-                            ...prev,
-                            [st.id]: String(st?.location || '').trim(),
-                          }));
-                        }
-                      }}
+                      onClick={() =>
+                        setOpenOptionsStoreId(isOptionsOpen ? null : String(st.id))
+                      }
                       aria-label="Опции"
-                      className={`w-8 h-8 rounded-lg border flex items-center justify-center shrink-0 transition ${
+                      className={`w-7 h-7 rounded-lg border flex items-center justify-center shrink-0 transition ${
                         isOptionsOpen
                           ? 'bg-rose-600 border-rose-700 text-white'
                           : 'bg-rose-50 hover:bg-rose-100 border-rose-200 text-rose-600'
                       }`}
                     >
-                      <Minus className="w-4 h-4 stroke-[2.5]" />
+                      <Minus className="w-3.5 h-3.5 stroke-[2.5]" />
                     </button>
                   </div>
                 </div>
 
-                {/* Два квадрати горе десно: навигација и извичник за забелешка / јавување */}
-                <div className="flex items-center gap-1.5 shrink-0">
+                {/* Два квадрати горе десно: навигација и извичник */}
+                <div className="flex items-center gap-1 shrink-0">
                   <button
                     type="button"
                     onClick={() => {
@@ -2127,7 +2065,7 @@ export default function CommercialistWorkspace({
                       launchExternalUrl(singleMapsUrl);
                     }}
                     aria-label="Навигација"
-                    className={`w-8 h-8 rounded-lg border flex items-center justify-center shrink-0 transition ${
+                    className={`w-7 h-7 rounded-lg border flex items-center justify-center shrink-0 transition ${
                       singleMapsUrl
                         ? 'bg-blue-600 hover:bg-blue-700 border-blue-700 text-white'
                         : 'bg-slate-100 border-slate-200 text-slate-400'
@@ -2142,72 +2080,38 @@ export default function CommercialistWorkspace({
                       setNoteModalStoreId(id);
                       setNoteModalText(noteVal);
                       setNoteModalPhone(String(st?.phone || st?.tel || '').trim());
-                      setNoteModalCallChecked(isCallMarked);
+                      setNoteModalLocation(String(st?.location || '').trim());
                     }}
-                    aria-label="Забелешка и јавување"
-                    className={`w-8 h-8 rounded-lg border flex items-center justify-center shrink-0 transition ${
-                      isCallMarked || noteVal
+                    aria-label="Забелешка"
+                    className={`w-7 h-7 rounded-lg border flex items-center justify-center shrink-0 transition ${
+                      noteVal
                         ? 'bg-amber-500 hover:bg-amber-600 border-amber-600 text-white'
                         : 'bg-amber-50 hover:bg-amber-100 border-amber-200 text-amber-800'
                     }`}
                   >
-                    <AlertCircle className="w-4 h-4" />
+                    <AlertCircle className="w-3.5 h-3.5" />
                   </button>
                 </div>
               </div>
 
               {isOptionsOpen && (
-                <div className="pt-2 border-t border-slate-100 space-y-2">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-[11px] font-bold text-slate-600">
-                        Реден број:
-                      </span>
-                      <input
-                        type="text"
-                        inputMode="numeric"
-                        aria-label={`Реден број за денес ${st.name || 'дуќан'}`}
-                        value={posVal}
-                        onChange={(e) =>
-                          applyActivePositionChange(idx, e.target.value)
-                        }
-                        className="w-11 text-center rounded-lg border border-blue-300 bg-blue-50/40 px-1 py-1 text-xs font-extrabold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
-                      />
-                    </div>
-
-                    <button
-                      type="button"
-                      disabled={gpsLoadingStoreId === st.id}
-                      onClick={() => handleCaptureCurrentGps(st)}
-                      aria-label="GPS локација"
-                      className="px-2.5 py-1 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-950 text-[11px] font-extrabold inline-flex items-center gap-1"
-                    >
-                      <Crosshair className="w-3.5 h-3.5" />
-                      GPS локација
-                    </button>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <input
-                      type="text"
-                      value={locInputVal}
-                      onChange={(e) =>
-                        setLocationDrafts((prev) => ({
-                          ...prev,
-                          [st.id]: e.target.value,
-                        }))
-                      }
-                      placeholder="Смени локација: координати (42.0085, 20.9715) или Google Maps линк..."
-                      className="flex-1 min-w-[180px] rounded-lg border border-slate-300 px-2.5 py-1 text-xs bg-white focus:outline-none focus:border-blue-500"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => applyStoreLocationValue(st, locInputVal)}
-                      className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-extrabold"
-                    >
-                      Зачувај локација
-                    </button>
-                  </div>
+                <div className="pt-1 border-t border-slate-100 flex items-center justify-between gap-2 text-[11px] text-slate-600">
+                  <span>
+                    Ред: <b>#{idx + 1}</b>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setNoteModalStoreId(id);
+                      setNoteModalText(noteVal);
+                      setNoteModalPhone(String(st?.phone || st?.tel || '').trim());
+                      setNoteModalLocation(String(st?.location || '').trim());
+                      setOpenOptionsStoreId(null);
+                    }}
+                    className="px-2 py-0.5 rounded bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold"
+                  >
+                    Уреди
+                  </button>
                 </div>
               )}
             </div>
