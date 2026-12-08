@@ -13,6 +13,8 @@ import {
   Crosshair,
   CheckCircle2,
   ArrowRight,
+  Sparkles,
+  UserPlus,
 } from 'lucide-react';
 import type { StoreRecord } from '../types/store';
 import type {
@@ -22,7 +24,12 @@ import type {
 } from '../App';
 import { getTodayDateKey } from '../App';
 
-type CommScreen = 'menu' | 'route' | 'create_select' | 'create_edit';
+type CommScreen =
+  | 'menu'
+  | 'route'
+  | 'create_select'
+  | 'create_edit'
+  | 'create_new_manual';
 
 const ROUTE_CHUNK_SIZE = 9;
 const SAVED_COMM_ROUTES_KEY = 'ag_sembol_comm_saved_routes_v1';
@@ -49,7 +56,6 @@ interface SavedCommRouteTemplate {
   key: string;
   comm: string;
   day: string;
-  city: string;
   storeIds: string[];
   updatedAt: number;
 }
@@ -91,10 +97,8 @@ function persistSavedTemplates(
   }
 }
 
-function makeComboKey(comm: string, day: string, city: string): string {
-  return `${comm.trim().toLowerCase()}|${day.trim().toLowerCase()}|${city
-    .trim()
-    .toLowerCase()}`;
+function makeComboKey(comm: string, day: string): string {
+  return `${comm.trim().toLowerCase()}|${day.trim().toLowerCase()}`;
 }
 
 function extractCoordsOrQueryFromMapsUrl(rawUrl: string): string {
@@ -190,6 +194,59 @@ function normalizeLocationToDecimal(rawInput: string): string {
   return trimmed;
 }
 
+function distanceSq(
+  a: { lat: number; lng: number },
+  b: { lat: number; lng: number }
+): number {
+  const dLat = a.lat - b.lat;
+  const dLng = a.lng - b.lng;
+  return dLat * dLat + dLng * dLng;
+}
+
+function buildSuggestedOrder(
+  storeIds: string[],
+  storeById: Map<string, StoreRecord>
+): string[] {
+  const withCoords: Array<{ id: string; coords: { lat: number; lng: number } }> =
+    [];
+  const withoutCoords: string[] = [];
+
+  storeIds.forEach((id) => {
+    const st = storeById.get(id);
+    const coords = st ? parseLatLng(st) : null;
+    if (coords) {
+      withCoords.push({ id, coords });
+    } else {
+      withoutCoords.push(id);
+    }
+  });
+
+  if (withCoords.length <= 1) {
+    return [...withCoords.map((x) => x.id), ...withoutCoords];
+  }
+
+  const orderedIds: string[] = [];
+  const remaining = [...withCoords];
+  let current = remaining.shift()!;
+  orderedIds.push(current.id);
+
+  while (remaining.length > 0) {
+    let bestIdx = 0;
+    let bestDist = distanceSq(current.coords, remaining[0].coords);
+    for (let i = 1; i < remaining.length; i++) {
+      const d = distanceSq(current.coords, remaining[i].coords);
+      if (d < bestDist) {
+        bestDist = d;
+        bestIdx = i;
+      }
+    }
+    current = remaining.splice(bestIdx, 1)[0];
+    orderedIds.push(current.id);
+  }
+
+  return [...orderedIds, ...withoutCoords];
+}
+
 function cleanPhoneHref(phone: string): string {
   const cleaned = phone.replace(/[^\d+]/g, '');
   return cleaned ? `tel:${cleaned}` : '#';
@@ -253,9 +310,13 @@ export default function CommercialistWorkspace({
     Record<string, SavedCommRouteTemplate>
   >(loadSavedTemplates);
 
+  const [extraCreatedStores, setExtraCreatedStores] = useState<StoreRecord[]>(
+    []
+  );
+
+  // Филтри за "1. Рута" (Комерцијалист и Ден)
   const [routeComm, setRouteComm] = useState<string>('');
   const [routeDay, setRouteDay] = useState<string>('');
-  const [routeCity, setRouteCity] = useState<string>('');
   const [activeStoreIds, setActiveStoreIds] = useState<string[]>([]);
   const [activePosDrafts, setActivePosDrafts] = useState<
     Record<number, string>
@@ -285,14 +346,19 @@ export default function CommercialistWorkspace({
   );
   const [phoneInputDraft, setPhoneInputDraft] = useState<string>('');
 
+  const [editingCodeStoreId, setEditingCodeStoreId] = useState<string | null>(
+    null
+  );
+  const [codeInputDraft, setCodeInputDraft] = useState<string>('');
+
   const [draftNotes, setDraftNotes] = useState<Record<string, string>>({});
 
   const [navBatchIndex, setNavBatchIndex] = useState<number>(0);
   const [navStarted, setNavStarted] = useState<boolean>(false);
 
+  // Состојби за "2. Креирај рута" (Комерцијалист и Ден)
   const [createComm, setCreateComm] = useState<string>('');
   const [createDay, setCreateDay] = useState<string>('');
-  const [createCity, setCreateCity] = useState<string>('');
   const [createPoolIds, setCreatePoolIds] = useState<string[]>([]);
   const [createSelectedIds, setCreateSelectedIds] = useState<string[]>([]);
   const [createPosDrafts, setCreatePosDrafts] = useState<
@@ -300,19 +366,44 @@ export default function CommercialistWorkspace({
   >({});
   const [createSearchInput, setCreateSearchInput] = useState<string>('');
 
+  // Рачно креирање нов дуќан во нова рута (нов реон)
+  const [manualComm, setManualComm] = useState<string>('');
+  const [manualDay, setManualDay] = useState<string>('');
+  const [manualName, setManualName] = useState<string>('');
+  const [manualCode, setManualCode] = useState<string>('');
+  const [manualPhone, setManualPhone] = useState<string>('');
+  const [manualLocation, setManualLocation] = useState<string>('');
+  const [manualOrderPos, setManualOrderPos] = useState<string>('');
+  const [manualGpsLoading, setManualGpsLoading] = useState<boolean>(false);
+  const [manualDraftStoreIds, setManualDraftStoreIds] = useState<string[]>([]);
+
+  // Модал за мапа
   const [fullRouteMapIds, setFullRouteMapIds] = useState<string[] | null>(
     null
   );
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const mapInstanceRef = useRef<any>(null);
 
+  const allCombinedStores = useMemo(() => {
+    const byId = new Map<string, StoreRecord>();
+    safeStores.forEach((s) => {
+      if (s?.id) byId.set(String(s.id), s);
+    });
+    extraCreatedStores.forEach((s) => {
+      if (s?.id && !byId.has(String(s.id))) {
+        byId.set(String(s.id), s);
+      }
+    });
+    return Array.from(byId.values());
+  }, [safeStores, extraCreatedStores]);
+
   const storeById = useMemo(() => {
     const map = new Map<string, StoreRecord>();
-    safeStores.forEach((s) => {
+    allCombinedStores.forEach((s) => {
       if (s.id) map.set(String(s.id), s);
     });
     return map;
-  }, [safeStores]);
+  }, [allCombinedStores]);
 
   const todayNotesMap = useMemo(() => {
     const map = new Map<string, string>();
@@ -326,34 +417,24 @@ export default function CommercialistWorkspace({
 
   const commercialistsList = useMemo(() => {
     const set = new Set<string>();
-    safeStores.forEach((s: any) => {
+    if (commKey) set.add(commKey);
+    allCombinedStores.forEach((s: any) => {
       const c = String(
         s.commercialist || s.commName || s.salesRep || s.agent || ''
       ).trim();
       if (c) set.add(c);
     });
     return Array.from(set).sort((a, b) => a.localeCompare(b));
-  }, [safeStores]);
+  }, [allCombinedStores, commKey]);
 
   const daysList = useMemo(() => {
     const set = new Set<string>(WEEKDAYS);
-    safeStores.forEach((s: any) => {
+    allCombinedStores.forEach((s: any) => {
       const d = String(s.day || s.visitDay || s.routeDay || '').trim();
       if (d) set.add(d);
     });
     return Array.from(set);
-  }, [safeStores]);
-
-  const citiesList = useMemo(() => {
-    const set = new Set<string>();
-    safeStores.forEach((s: any) => {
-      const city = String(
-        s.city || s.municipality || s.region || s.route || ''
-      ).trim();
-      if (city) set.add(city);
-    });
-    return Array.from(set).sort((a, b) => a.localeCompare(b));
-  }, [safeStores]);
+  }, [allCombinedStores]);
 
   useEffect(() => {
     if (!routeComm && commercialistsList.length > 0) {
@@ -368,15 +449,17 @@ export default function CommercialistWorkspace({
       );
       if (matched) setCreateComm(matched);
     }
-  }, [commercialistsList, commKey, routeComm, createComm]);
+    if (!manualComm && commercialistsList.length > 0) {
+      const matched = commercialistsList.find(
+        (c) => c.toLowerCase() === commKey.toLowerCase()
+      );
+      setManualComm(matched || commKey);
+    }
+  }, [commercialistsList, commKey, routeComm, createComm, manualComm]);
 
-  const filterStoresByCriteria = (
-    comm: string,
-    day: string,
-    city: string
-  ): StoreRecord[] => {
-    if (!comm && !day && !city) return [];
-    return safeStores.filter((s: any) => {
+  const filterStoresByCriteria = (comm: string, day: string): StoreRecord[] => {
+    if (!comm && !day) return [];
+    return allCombinedStores.filter((s: any) => {
       const sComm = String(
         s.commercialist || s.commName || s.salesRep || s.agent || ''
       )
@@ -385,38 +468,32 @@ export default function CommercialistWorkspace({
       const sDay = String(s.day || s.visitDay || s.routeDay || '')
         .trim()
         .toLowerCase();
-      const sCity = String(
-        s.city || s.municipality || s.region || s.route || ''
-      )
-        .trim()
-        .toLowerCase();
 
-      if (comm && sComm !== comm.trim().toLowerCase()) return false;
+      if (comm && sComm && sComm !== comm.trim().toLowerCase()) return false;
       if (day && sDay && sDay !== day.trim().toLowerCase()) return false;
-      if (city && !sCity.includes(city.trim().toLowerCase())) return false;
       return true;
     });
   };
 
   useEffect(() => {
-    if (!routeComm && !routeDay && !routeCity) {
+    if (!routeComm && !routeDay) {
       setActiveStoreIds([]);
       return;
     }
 
-    const comboKey = makeComboKey(routeComm, routeDay, routeCity);
+    const comboKey = makeComboKey(routeComm, routeDay);
     const saved = savedTemplates[comboKey];
     if (saved && saved.storeIds.length > 0) {
       const validSaved = saved.storeIds.filter((id) => storeById.has(id));
       setActiveStoreIds(validSaved);
     } else {
-      const matched = filterStoresByCriteria(routeComm, routeDay, routeCity);
+      const matched = filterStoresByCriteria(routeComm, routeDay);
       setActiveStoreIds(matched.map((s) => String(s.id)));
     }
     setActivePosDrafts({});
     setNavBatchIndex(0);
     setNavStarted(false);
-  }, [routeComm, routeDay, routeCity, savedTemplates, storeById]);
+  }, [routeComm, routeDay, savedTemplates, storeById]);
 
   const launchExternalUrl = (url: string) => {
     if (!url) return;
@@ -519,6 +596,19 @@ export default function CommercialistWorkspace({
     }
   };
 
+  const handleApplySuggestedOrderToActive = () => {
+    if (activeStoreIds.length <= 1) return;
+    const suggested = buildSuggestedOrder(activeStoreIds, storeById);
+    setActiveStoreIds(suggested);
+    setActivePosDrafts({});
+    setNavBatchIndex(0);
+    setNavStarted(false);
+    onNotify(
+      'success',
+      'Применет е предлог редоследот по близина на локациите.'
+    );
+  };
+
   const applyActivePositionChange = (fromIdx: number, rawValue: string) => {
     const clean = rawValue.replace(/[^\d]/g, '');
     setActivePosDrafts((prev) => ({ ...prev, [fromIdx]: clean }));
@@ -558,10 +648,14 @@ export default function CommercialistWorkspace({
     navigator.geolocation.getCurrentPosition(
       (pos) => {
         const decimalLoc = `${pos.coords.latitude}, ${pos.coords.longitude}`;
-        onUpdateStore({
+        const updatedStore: StoreRecord = {
           ...st,
           location: decimalLoc,
-        });
+        };
+        onUpdateStore(updatedStore);
+        setExtraCreatedStores((prev) =>
+          prev.map((item) => (item.id === st.id ? updatedStore : item))
+        );
         setGpsLoadingStoreId(null);
         setEditingLocStoreId(null);
         setLocInputDraft('');
@@ -587,10 +681,14 @@ export default function CommercialistWorkspace({
       onNotify('error', 'Внеси координати или Google Maps линк.');
       return;
     }
-    onUpdateStore({
+    const updatedStore: StoreRecord = {
       ...st,
       location: normalized,
-    });
+    };
+    onUpdateStore(updatedStore);
+    setExtraCreatedStores((prev) =>
+      prev.map((item) => (item.id === st.id ? updatedStore : item))
+    );
     setEditingLocStoreId(null);
     setLocInputDraft('');
     onNotify(
@@ -605,13 +703,36 @@ export default function CommercialistWorkspace({
       onNotify('error', 'Внеси телефонски број.');
       return;
     }
-    onUpdateStore({
+    const updatedStore: StoreRecord = {
       ...st,
       phone: clean,
-    });
+    };
+    onUpdateStore(updatedStore);
+    setExtraCreatedStores((prev) =>
+      prev.map((item) => (item.id === st.id ? updatedStore : item))
+    );
     setEditingPhoneStoreId(null);
     setPhoneInputDraft('');
     onNotify('success', `Телефонот (${clean}) е зачуван во главната база.`);
+  };
+
+  const handleSaveCode = (st: StoreRecord) => {
+    const clean = codeInputDraft.trim();
+    if (!clean) {
+      onNotify('error', 'Внеси шифра на дуќанот.');
+      return;
+    }
+    const updatedStore: StoreRecord = {
+      ...st,
+      code: clean,
+    };
+    onUpdateStore(updatedStore);
+    setExtraCreatedStores((prev) =>
+      prev.map((item) => (item.id === st.id ? updatedStore : item))
+    );
+    setEditingCodeStoreId(null);
+    setCodeInputDraft('');
+    onNotify('success', `Шифрата (${clean}) е зачувана во главната база.`);
   };
 
   const getNoteValue = (storeId: string): string => {
@@ -630,13 +751,124 @@ export default function CommercialistWorkspace({
     );
   };
 
-  const handleEnterCreateEditor = () => {
-    if (!createComm && !createDay && !createCity) {
-      onNotify('error', 'Избери барем еден филтер (комерцијалист, ден или град).');
+  // --- Рачно креирање нов дуќан во нова рута (нов реон) ---
+  const handleCaptureManualGps = () => {
+    if (!navigator.geolocation) {
+      onNotify('error', 'Уредот не поддржува GPS локација.');
       return;
     }
-    const matched = filterStoresByCriteria(createComm, createDay, createCity);
-    const comboKey = makeComboKey(createComm, createDay, createCity);
+    setManualGpsLoading(true);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const decimalLoc = `${pos.coords.latitude}, ${pos.coords.longitude}`;
+        setManualLocation(decimalLoc);
+        setManualGpsLoading(false);
+        onNotify('success', `Преземена GPS локација: ${decimalLoc}`);
+      },
+      () => {
+        setManualGpsLoading(false);
+        onNotify(
+          'error',
+          'Не може да се преземе GPS локација. Може да оставиш празно или да внесеш рачно.'
+        );
+      },
+      { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 }
+    );
+  };
+
+  const handleAddManualStoreToNewRoute = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanName = manualName.trim();
+    if (!cleanName) {
+      onNotify('error', 'Внеси име на дуќан.');
+      return;
+    }
+
+    const chosenComm = (manualComm || commKey).trim();
+    const chosenDay = manualDay.trim();
+    const cleanCode = manualCode.trim();
+    const cleanPhone = manualPhone.trim();
+    const cleanLoc = normalizeLocationToDecimal(manualLocation);
+
+    const newRecord: StoreRecord = {
+      id: `manual-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      name: cleanName,
+      code: cleanCode,
+      phone: cleanPhone,
+      location: cleanLoc,
+      day: chosenDay,
+      commercialist: chosenComm,
+    } as StoreRecord;
+
+    setExtraCreatedStores((prev) => [newRecord, ...prev]);
+    onUpdateStore(newRecord);
+
+    const parsedPos = Number.parseInt(manualOrderPos.replace(/[^\d]/g, ''), 10);
+    setManualDraftStoreIds((prev) => {
+      const next = [...prev];
+      if (!Number.isNaN(parsedPos) && parsedPos >= 1) {
+        const insertIdx = Math.max(0, Math.min(next.length, parsedPos - 1));
+        next.splice(insertIdx, 0, newRecord.id);
+      } else {
+        next.push(newRecord.id);
+      }
+      return next;
+    });
+
+    setManualName('');
+    setManualCode('');
+    setManualPhone('');
+    setManualLocation('');
+    setManualOrderPos('');
+
+    onNotify(
+      'success',
+      `Додаден дуќан „${cleanName}“. Непополнетите полиња автоматски ќе се пријават при наредно користење.`
+    );
+  };
+
+  const handleSaveAndActivateManualRoute = () => {
+    if (manualDraftStoreIds.length === 0) {
+      onNotify('error', 'Додади барем еден дуќан во новата рута.');
+      return;
+    }
+    const chosenComm = (manualComm || commKey).trim();
+    const chosenDay = manualDay.trim();
+
+    const comboKey = makeComboKey(chosenComm, chosenDay);
+    const nextTemplates = {
+      ...savedTemplates,
+      [comboKey]: {
+        key: comboKey,
+        comm: chosenComm,
+        day: chosenDay,
+        storeIds: manualDraftStoreIds,
+        updatedAt: Date.now(),
+      },
+    };
+    setSavedTemplates(nextTemplates);
+    persistSavedTemplates(nextTemplates);
+
+    setRouteComm(chosenComm);
+    setRouteDay(chosenDay);
+    setActiveStoreIds([...manualDraftStoreIds]);
+    setNavBatchIndex(0);
+    setNavStarted(false);
+    setScreen('route');
+    onNotify(
+      'success',
+      `Новата рута (${manualDraftStoreIds.length} дуќани) е зачувана и активирана.`
+    );
+  };
+
+  // --- Логика за "2. Креирај рута" (постоечка база) ---
+  const handleEnterCreateEditor = () => {
+    if (!createComm && !createDay) {
+      onNotify('error', 'Избери барем еден филтер (комерцијалист или ден).');
+      return;
+    }
+    const matched = filterStoresByCriteria(createComm, createDay);
+    const comboKey = makeComboKey(createComm, createDay);
     const existingSaved = savedTemplates[comboKey];
 
     const poolIds = matched.map((s) => String(s.id));
@@ -674,10 +906,21 @@ export default function CommercialistWorkspace({
     setCreatePosDrafts({});
   };
 
+  const handleApplySuggestedOrderToCreate = () => {
+    if (createSelectedIds.length <= 1) return;
+    const suggested = buildSuggestedOrder(createSelectedIds, storeById);
+    setCreateSelectedIds(suggested);
+    setCreatePosDrafts({});
+    onNotify(
+      'success',
+      'Применет е предлог редоследот по близина на локациите.'
+    );
+  };
+
   const createSearchMatches = useMemo(() => {
     const q = createSearchInput.trim().toLowerCase();
     if (!q) return [];
-    return safeStores
+    return allCombinedStores
       .filter(
         (s) =>
           String(s.code || '')
@@ -689,7 +932,7 @@ export default function CommercialistWorkspace({
             .includes(q)
       )
       .slice(0, 8);
-  }, [safeStores, createSearchInput]);
+  }, [allCombinedStores, createSearchInput]);
 
   const handleAddStoreToCreate = (st: StoreRecord) => {
     const id = String(st.id);
@@ -730,14 +973,13 @@ export default function CommercialistWorkspace({
       onNotify('error', 'Селектирај барем еден дуќан.');
       return false;
     }
-    const comboKey = makeComboKey(createComm, createDay, createCity);
+    const comboKey = makeComboKey(createComm, createDay);
     const nextTemplates = {
       ...savedTemplates,
       [comboKey]: {
         key: comboKey,
         comm: createComm,
         day: createDay,
-        city: createCity,
         storeIds: createSelectedIds,
         updatedAt: Date.now(),
       },
@@ -759,7 +1001,6 @@ export default function CommercialistWorkspace({
     if (!savePermanentTemplate()) return;
     setRouteComm(createComm);
     setRouteDay(createDay);
-    setRouteCity(createCity);
     setActiveStoreIds([...createSelectedIds]);
     setNavBatchIndex(0);
     setNavStarted(false);
@@ -770,6 +1011,7 @@ export default function CommercialistWorkspace({
     setScreen('route');
   };
 
+  // --- Leaflet мапа со повеќекратно освежување против бели плочки ---
   const mapPoints = useMemo(() => {
     if (!fullRouteMapIds) return [];
     return fullRouteMapIds.map((id, index) => {
@@ -796,6 +1038,8 @@ export default function CommercialistWorkspace({
     if (validCoords.length === 0) return;
 
     let cancelled = false;
+    let resizeObserver: ResizeObserver | null = null;
+    const timers: number[] = [];
 
     ensureLeafletLoaded()
       .then((L) => {
@@ -806,13 +1050,41 @@ export default function CommercialistWorkspace({
           mapInstanceRef.current = null;
         }
 
-        const map = L.map(mapContainerRef.current, { zoomControl: true });
+        const container = mapContainerRef.current;
+        const map = L.map(container, {
+          zoomControl: true,
+          preferCanvas: true,
+        });
         mapInstanceRef.current = map;
 
-        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-          attribution: '&copy; OpenStreetMap',
-          maxZoom: 19,
-        }).addTo(map);
+        const osmLayer = L.tileLayer(
+          'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
+          {
+            attribution: '&copy; OpenStreetMap',
+            maxZoom: 19,
+            crossOrigin: true,
+          }
+        );
+
+        const fallbackLayer = L.tileLayer(
+          'https://a.basemaps.cartocdn.com/light_all/{z}/{x}/{y}.png',
+          {
+            attribution: '&copy; OpenStreetMap &copy; CARTO',
+            maxZoom: 19,
+            crossOrigin: true,
+          }
+        );
+
+        let tileErrors = 0;
+        osmLayer.on('tileerror', () => {
+          tileErrors += 1;
+          if (tileErrors >= 3 && !map.hasLayer(fallbackLayer)) {
+            map.removeLayer(osmLayer);
+            fallbackLayer.addTo(map);
+          }
+        });
+
+        osmLayer.addTo(map);
 
         mapPoints.forEach((pt) => {
           if (!pt.coords) return;
@@ -841,9 +1113,20 @@ export default function CommercialistWorkspace({
           map.setView(validCoords[0], 15);
         }
 
-        setTimeout(() => {
-          map.invalidateSize();
-        }, 120);
+        const refreshLayout = () => {
+          if (!cancelled && mapInstanceRef.current) {
+            mapInstanceRef.current.invalidateSize({ pan: false });
+          }
+        };
+
+        if (typeof ResizeObserver !== 'undefined') {
+          resizeObserver = new ResizeObserver(() => refreshLayout());
+          resizeObserver.observe(container);
+        }
+
+        [50, 200, 500, 1000].forEach((delay) => {
+          timers.push(window.setTimeout(refreshLayout, delay));
+        });
       })
       .catch(() => {
         // Игнорирај ако нема пристап до Leaflet
@@ -851,6 +1134,10 @@ export default function CommercialistWorkspace({
 
     return () => {
       cancelled = true;
+      timers.forEach((t) => window.clearTimeout(t));
+      if (resizeObserver) {
+        resizeObserver.disconnect();
+      }
       if (mapInstanceRef.current) {
         mapInstanceRef.current.remove();
         mapInstanceRef.current = null;
@@ -890,7 +1177,7 @@ export default function CommercialistWorkspace({
           {mapPoints.some((p) => p.coords) ? (
             <div
               ref={mapContainerRef}
-              className="w-full h-80 sm:h-96 rounded-xl border border-slate-200 bg-slate-100 z-0"
+              className="w-full h-80 sm:h-96 rounded-xl border border-slate-200 bg-slate-200 z-0"
             />
           ) : (
             <div className="rounded-xl bg-amber-50 border border-amber-200 p-3.5 text-sm text-amber-950 font-medium">
@@ -970,6 +1257,7 @@ export default function CommercialistWorkspace({
     </header>
   );
 
+  // ГЛАВНО МЕНИ
   if (screen === 'menu') {
     return (
       <div className="space-y-4">
@@ -983,7 +1271,8 @@ export default function CommercialistWorkspace({
           >
             <div className="text-lg font-bold text-blue-700">1. Рута</div>
             <div className="text-sm text-slate-500">
-              Избор на рута, навигација, GPS локации, телефони и забелешки
+              Избор на рута, навигација, предлог рута, GPS локации, телефони и
+              забелешки
             </div>
           </button>
 
@@ -996,7 +1285,7 @@ export default function CommercialistWorkspace({
               2. Креирај рута
             </div>
             <div className="text-sm text-slate-500">
-              Постојана поставеност и редослед на дуќани по ден и град
+              Постојана поставеност по база или креирање нова рута за нов реон
             </div>
           </button>
         </div>
@@ -1004,6 +1293,7 @@ export default function CommercialistWorkspace({
     );
   }
 
+  // 1. РУТА (АКТИВНА ТЕКОВНА РУТА)
   if (screen === 'route') {
     const batches = getBatches(activeStoreIds);
     const hasMoreBatches = batches.length > 1 && navStarted;
@@ -1014,7 +1304,7 @@ export default function CommercialistWorkspace({
         {fullRouteModal}
 
         <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <select
               value={routeComm}
               onChange={(e) => setRouteComm(e.target.value)}
@@ -1037,19 +1327,6 @@ export default function CommercialistWorkspace({
               {daysList.map((d) => (
                 <option key={d} value={d}>
                   {d}
-                </option>
-              ))}
-            </select>
-
-            <select
-              value={routeCity}
-              onChange={(e) => setRouteCity(e.target.value)}
-              className="rounded-xl border border-slate-300 px-3 py-2.5 text-base bg-white font-medium"
-            >
-              <option value="">3. Град</option>
-              {citiesList.map((city) => (
-                <option key={city} value={city}>
-                  {city}
                 </option>
               ))}
             </select>
@@ -1082,6 +1359,15 @@ export default function CommercialistWorkspace({
                   <MapIcon className="w-4 h-4" />
                   Види ја целата рута
                 </button>
+
+                <button
+                  type="button"
+                  onClick={handleApplySuggestedOrderToActive}
+                  className="px-3.5 py-2 rounded-xl bg-indigo-50 text-indigo-800 border border-indigo-200 text-sm font-bold inline-flex items-center gap-1.5"
+                >
+                  <Sparkles className="w-4 h-4" />
+                  Предлог рута
+                </button>
               </div>
             </div>
           )}
@@ -1089,7 +1375,7 @@ export default function CommercialistWorkspace({
 
         {activeStoreIds.length === 0 ? (
           <div className="bg-white rounded-2xl border border-slate-200 p-6 text-center text-base text-slate-500">
-            Избери Комерцијалист, Ден и Град за да се вчита активната рута.
+            Избери Комерцијалист и Ден за да се вчита активната рута.
           </div>
         ) : (
           <div className="space-y-2.5">
@@ -1099,6 +1385,7 @@ export default function CommercialistWorkspace({
 
               const hasCoords = Boolean(parseLatLng(st) || st.location?.trim());
               const hasPhone = Boolean(st.phone && st.phone.trim());
+              const hasCode = Boolean(st.code && String(st.code).trim());
               const posVal =
                 idx in activePosDrafts
                   ? activePosDrafts[idx]
@@ -1132,7 +1419,7 @@ export default function CommercialistWorkspace({
                       />
                       <div className="min-w-0 flex-1">
                         <div className="text-base font-bold text-slate-900 truncate">
-                          [{st.code || '—'}] {st.name || 'Дуќан'}
+                          [{st.code || 'Без шифра'}] {st.name || 'Дуќан'}
                         </div>
                         {hasPhone && (
                           <a
@@ -1177,9 +1464,10 @@ export default function CommercialistWorkspace({
                     </div>
                   </div>
 
+                  {/* Известувања само за податоци што фалат — автоматски исчезнуваат штом се пополнат */}
                   {!hasCoords && (
                     <div className="rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-950 font-semibold">
-                      <span>Нема внесена GPS локација за овој дуќан.</span>
+                      <span>Нема внесена GPS локација — пополни ја.</span>
                       <button
                         type="button"
                         disabled={gpsLoadingStoreId === st.id}
@@ -1196,7 +1484,7 @@ export default function CommercialistWorkspace({
 
                   {!hasPhone && (
                     <div className="rounded-xl bg-sky-50 border border-sky-200 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-sky-950 font-semibold">
-                      <span>Нема внесен телефон за овој дуќан.</span>
+                      <span>Нема внесен телефон — додади го.</span>
                       {editingPhoneStoreId === st.id ? (
                         <div className="flex items-center gap-1.5">
                           <input
@@ -1224,6 +1512,41 @@ export default function CommercialistWorkspace({
                           className="px-3 py-1 rounded-lg bg-sky-600 text-white font-bold"
                         >
                           Додади телефон
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  {!hasCode && (
+                    <div className="rounded-xl bg-indigo-50 border border-indigo-200 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-indigo-950 font-semibold">
+                      <span>Нема внесена шифра — пополни ја.</span>
+                      {editingCodeStoreId === st.id ? (
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            type="text"
+                            value={codeInputDraft}
+                            onChange={(e) => setCodeInputDraft(e.target.value)}
+                            placeholder="Шифра на дуќан..."
+                            className="rounded-lg border border-indigo-300 px-2.5 py-1 bg-white text-slate-900"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => handleSaveCode(st)}
+                            className="px-3 py-1 rounded-lg bg-indigo-600 text-white font-bold"
+                          >
+                            Додади
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingCodeStoreId(st.id);
+                            setCodeInputDraft('');
+                          }}
+                          className="px-3 py-1 rounded-lg bg-indigo-600 text-white font-bold"
+                        >
+                          Додади шифра
                         </button>
                       )}
                     </div>
@@ -1357,19 +1680,35 @@ export default function CommercialistWorkspace({
     );
   }
 
+  // 2. КРЕИРАЈ РУТА — ЧЕКОР 1: ИЗБОР ОД БАЗА ИЛИ КРЕИРАЈ НОВА РУТА (НОВ РЕОН)
   if (screen === 'create_select') {
-    const previewMatched = filterStoresByCriteria(
-      createComm,
-      createDay,
-      createCity
-    );
+    const previewMatched = filterStoresByCriteria(createComm, createDay);
 
     return (
       <div className="space-y-4 text-base">
         {renderHeader('2. Креирај рута — Избор од база', 'menu')}
 
         <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="text-base font-bold text-slate-900">
+              Избери постоечка рута од база
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setManualComm(createComm || routeComm || commKey);
+                setManualDay(createDay || routeDay || '');
+                setManualDraftStoreIds([]);
+                setScreen('create_new_manual');
+              }}
+              className="px-4 py-2 rounded-xl bg-emerald-600 text-white text-sm font-extrabold inline-flex items-center gap-1.5"
+            >
+              <UserPlus className="w-4 h-4" />
+              Креирај нова рута
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <select
               value={createComm}
               onChange={(e) => setCreateComm(e.target.value)}
@@ -1395,19 +1734,6 @@ export default function CommercialistWorkspace({
                 </option>
               ))}
             </select>
-
-            <select
-              value={createCity}
-              onChange={(e) => setCreateCity(e.target.value)}
-              className="rounded-xl border border-slate-300 px-3 py-2.5 text-base bg-white font-medium"
-            >
-              <option value="">3. Град</option>
-              {citiesList.map((city) => (
-                <option key={city} value={city}>
-                  {city}
-                </option>
-              ))}
-            </select>
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
@@ -1428,6 +1754,165 @@ export default function CommercialistWorkspace({
     );
   }
 
+  // КРЕИРАЈ НОВА РУТА (РАЧНО ВНЕСУВАЊЕ ЗА НОВ РЕОН / ДОГОВОРЕНИ ДУЌАНИ)
+  if (screen === 'create_new_manual') {
+    return (
+      <div className="space-y-4 text-base">
+        {renderHeader('Креирај нова рута', 'create_select')}
+
+        <form
+          onSubmit={handleAddManualStoreToNewRoute}
+          className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3"
+        >
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <select
+              value={manualComm}
+              onChange={(e) => setManualComm(e.target.value)}
+              className="rounded-xl border border-slate-300 px-3 py-2.5 text-sm bg-white font-medium"
+            >
+              <option value="">Комерцијалист</option>
+              {commercialistsList.map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
+            </select>
+
+            <select
+              value={manualDay}
+              onChange={(e) => setManualDay(e.target.value)}
+              className="rounded-xl border border-slate-300 px-3 py-2.5 text-sm bg-white font-medium"
+            >
+              <option value="">Ден</option>
+              {daysList.map((d) => (
+                <option key={d} value={d}>
+                  {d}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <input
+              type="text"
+              value={manualName}
+              onChange={(e) => setManualName(e.target.value)}
+              placeholder="Име на дуќан *"
+              className="rounded-xl border border-slate-300 px-3 py-2.5 text-sm bg-white font-medium"
+            />
+
+            <input
+              type="text"
+              value={manualCode}
+              onChange={(e) => setManualCode(e.target.value)}
+              placeholder="Шифра (може празно)"
+              className="rounded-xl border border-slate-300 px-3 py-2.5 text-sm bg-white"
+            />
+
+            <input
+              type="tel"
+              value={manualPhone}
+              onChange={(e) => setManualPhone(e.target.value)}
+              placeholder="Телефон (може празно)"
+              className="rounded-xl border border-slate-300 px-3 py-2.5 text-sm bg-white"
+            />
+
+            <input
+              type="number"
+              min={1}
+              value={manualOrderPos}
+              onChange={(e) => setManualOrderPos(e.target.value)}
+              placeholder="Редослед (на пр. 1, 2, 3...)"
+              className="rounded-xl border border-slate-300 px-3 py-2.5 text-sm bg-white"
+            />
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            <input
+              type="text"
+              value={manualLocation}
+              onChange={(e) => setManualLocation(e.target.value)}
+              placeholder="Локација: координати, линк или празно"
+              className="flex-1 rounded-xl border border-slate-300 px-3 py-2.5 text-sm bg-white"
+            />
+            <button
+              type="button"
+              disabled={manualGpsLoading}
+              onClick={handleCaptureManualGps}
+              className="px-3.5 py-2 rounded-xl bg-amber-50 text-amber-900 border border-amber-200 text-xs font-bold inline-flex items-center gap-1.5 shrink-0"
+            >
+              <Crosshair className="w-4 h-4" />
+              {manualGpsLoading ? 'GPS...' : 'Земи GPS'}
+            </button>
+          </div>
+
+          <div className="pt-1 flex justify-end">
+            <button
+              type="submit"
+              className="px-4 py-2.5 rounded-xl bg-blue-600 text-white text-sm font-extrabold inline-flex items-center gap-1.5"
+            >
+              <Plus className="w-4 h-4" />
+              Додади дуќан во рутата
+            </button>
+          </div>
+        </form>
+
+        {manualDraftStoreIds.length > 0 && (
+          <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-base font-bold text-slate-900">
+                Додадени дуќани ({manualDraftStoreIds.length})
+              </div>
+              <button
+                type="button"
+                onClick={handleSaveAndActivateManualRoute}
+                className="px-4 py-2 rounded-xl bg-emerald-600 text-white text-sm font-extrabold inline-flex items-center gap-1.5"
+              >
+                <CheckCircle2 className="w-4 h-4" />
+                Зачувај и активирај рута
+              </button>
+            </div>
+
+            <div className="space-y-1.5">
+              {manualDraftStoreIds.map((id, idx) => {
+                const st = storeById.get(id);
+                if (!st) return null;
+                return (
+                  <div
+                    key={id}
+                    className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 px-3 py-2 bg-slate-50 text-sm"
+                  >
+                    <div className="min-w-0 flex-1 truncate">
+                      <span className="font-extrabold text-blue-800 mr-2">
+                        #{idx + 1}
+                      </span>
+                      <span className="font-bold text-slate-900">
+                        [{st.code || 'Без шифра'}] {st.name}
+                      </span>
+                      {st.phone ? ` • ${st.phone}` : ''}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setManualDraftStoreIds((prev) =>
+                          prev.filter((x) => x !== id)
+                        )
+                      }
+                      className="p-1.5 rounded-lg bg-rose-50 text-rose-700 border border-rose-200"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  // 2. КРЕИРАЈ РУТА — ЧЕКОР 2: СЕЛЕКТИРАЊЕ, РЕДОСЛЕД, ПРЕДЛОГ РУТА, ЗАЧУВАЈ И АКТИВИРАЈ
   return (
     <div className="space-y-4 text-base">
       {renderHeader('2. Креирај рута — Уредување', 'create_select')}
@@ -1525,6 +2010,15 @@ export default function CommercialistWorkspace({
             </div>
           </div>
           <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={handleApplySuggestedOrderToCreate}
+              disabled={createSelectedIds.length <= 1}
+              className="px-3.5 py-2 rounded-xl bg-indigo-50 text-indigo-800 border border-indigo-200 text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-40"
+            >
+              <Sparkles className="w-4 h-4" />
+              Предлог рута
+            </button>
             <button
               type="button"
               onClick={() => setFullRouteMapIds(createSelectedIds)}
