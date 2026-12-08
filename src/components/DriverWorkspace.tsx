@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import type { StoreRecord } from '../types/store';
+import { startUserGpsTracking } from '../utils/gpsTracker';
 import type {
   AppUser,
   DriverRoutePlan,
