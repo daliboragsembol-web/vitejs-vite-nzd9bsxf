@@ -1,8 +1,11 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import StoresPanel from './components/StoresPanel';
 import DriverWorkspace from './components/DriverWorkspace';
 import CommercialistWorkspace from './components/CommercialistWorkspace';
 import WarehouseWorkspace from './components/WarehouseWorkspace';
+import AdminRouteReports, {
+  type RouteActivityLogEntry,
+} from './components/AdminRouteReports';
 import type { StoreRecord, NewStoreInput } from './types/store';
 
 const STORAGE_KEY = 'ag_sembol_stores_v1';
@@ -80,6 +83,28 @@ export function getTodayDateKey(): string {
   const m = String(now.getMonth() + 1).padStart(2, '0');
   const d = String(now.getDate()).padStart(2, '0');
   return `${y}-${m}-${d}`;
+}
+
+function timestampToDateKey(ts?: number): string {
+  const d = new Date(typeof ts === 'number' && ts > 0 ? ts : Date.now());
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function extractLatLngFromStore(st: any): { lat?: number; lng?: number } {
+  if (!st) return {};
+  if (typeof st.lat === 'number' && typeof st.lng === 'number') {
+    return { lat: st.lat, lng: st.lng };
+  }
+  const raw = String(st.location || st.coords || st.coordinates || '').trim();
+  const match = raw.match(/(-?\d{1,2}\.\d+)\s*,\s*(-?\d{1,3}\.\d+)/);
+  if (!match) return {};
+  const lat = Number.parseFloat(match[1]);
+  const lng = Number.parseFloat(match[2]);
+  if (Number.isNaN(lat) || Number.isNaN(lng)) return {};
+  return { lat, lng };
 }
 
 export function getRoleLabel(role: UserRole): string {
@@ -194,6 +219,7 @@ export default function App() {
     useState<CommercialistDeliveryNote[]>(loadLocalCommNotes);
 
   const [isAdminLoggedIn, setIsAdminLoggedIn] = useState(false);
+  const [adminTab, setAdminTab] = useState<'manage' | 'reports'>('manage');
   const [activeUser, setActiveUser] = useState<AppUser | null>(null);
 
   const [loginUsername, setLoginUsername] = useState('');
@@ -312,6 +338,60 @@ export default function App() {
   useEffect(() => {
     pullLatestFromCloud(false);
   }, [pullLatestFromCloud]);
+
+  const derivedActivityLogs = useMemo<RouteActivityLogEntry[]>(() => {
+    const storeById = new Map<string, any>();
+    stores.forEach((s: any) => {
+      if (s?.id) storeById.set(String(s.id), s);
+    });
+
+    const entries: RouteActivityLogEntry[] = [];
+
+    driverRoutes.forEach((plan) => {
+      const dateKey = timestampToDateKey(plan.updatedAt || plan.createdAt);
+      const stops = Array.isArray(plan.stops) ? plan.stops : [];
+      stops.forEach((stop, idx) => {
+        const st: any = storeById.get(String(stop.storeId));
+        const coords = extractLatLngFromStore(st);
+        const isPlanned = Boolean(st || stop.storeId);
+        entries.push({
+          id: `${plan.id}-${stop.storeId}-${idx}`,
+          dateKey,
+          username: plan.driverUsername || 'driver',
+          role: 'driver',
+          storeId: stop.storeId,
+          storeCode: st?.code ? String(st.code) : undefined,
+          storeName: st?.name ? String(st.name) : undefined,
+          lat: coords.lat,
+          lng: coords.lng,
+          durationMinutes: 0,
+          isOnPlannedRoute: isPlanned,
+          status: stop.deliveryStatus || 'pending',
+        });
+      });
+    });
+
+    commNotes.forEach((note) => {
+      const st: any = storeById.get(String(note.storeId));
+      const coords = extractLatLngFromStore(st);
+      entries.push({
+        id: note.id,
+        dateKey: note.dateKey || timestampToDateKey(note.createdAt),
+        username: note.commercialistUsername || 'commercialist',
+        role: 'commercialist',
+        storeId: note.storeId,
+        storeCode: st?.code ? String(st.code) : undefined,
+        storeName: st?.name ? String(st.name) : undefined,
+        lat: coords.lat,
+        lng: coords.lng,
+        durationMinutes: 0,
+        isOnPlannedRoute: Boolean(st || note.storeId),
+        status: note.noteText ? 'Забелешка' : 'Посетено',
+      });
+    });
+
+    return entries;
+  }, [stores, driverRoutes, commNotes]);
 
   const handleImportStores = (items: NewStoreInput[]) => {
     const now = Date.now();
@@ -439,6 +519,7 @@ export default function App() {
   const handleLogoutAll = () => {
     setIsAdminLoggedIn(false);
     setActiveUser(null);
+    setAdminTab('manage');
     setLoginUsername('');
     setLoginPassword('');
     setLoginError('');
@@ -611,7 +692,7 @@ export default function App() {
               Аг Сембол — Дистрибуција и Рути
             </h1>
             <p className="text-xs text-slate-500">
-              Административен панел за дуќани, корисници и рути за возачи
+              Административен панел за дуќани, корисници, рути и извештаи
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -629,20 +710,63 @@ export default function App() {
           </div>
         </header>
 
+        <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-2 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setAdminTab('manage')}
+              className={`px-4 py-2 rounded-xl text-xs font-extrabold transition ${
+                adminTab === 'manage'
+                  ? 'bg-blue-600 text-white shadow-sm'
+                  : 'bg-slate-100 hover:bg-slate-200 text-slate-800'
+              }`}
+            >
+              Дуќани и корисници
+            </button>
+            <button
+              type="button"
+              onClick={() => setAdminTab('reports')}
+              className={`px-4 py-2 rounded-xl text-xs font-extrabold transition ${
+                adminTab === 'reports'
+                  ? 'bg-indigo-600 text-white shadow-sm'
+                  : 'bg-slate-100 hover:bg-slate-200 text-slate-800'
+              }`}
+            >
+              Извештаи
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleLogoutAll}
+            className="px-3.5 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold"
+          >
+            Одјави се
+          </button>
+        </div>
+
         {renderToast()}
 
-        <StoresPanel
-          stores={stores}
-          users={users}
-          onImportStores={handleImportStores}
-          onUpdateStore={handleUpdateStore}
-          onDeleteStore={handleDeleteStore}
-          onDeleteManyStores={handleDeleteManyStores}
-          onAddUser={handleAddUser}
-          onDeleteUser={handleDeleteUser}
-          onLogout={handleLogoutAll}
-          onNotify={notify}
-        />
+        {adminTab === 'reports' ? (
+          <AdminRouteReports
+            stores={stores}
+            activityLogs={derivedActivityLogs}
+            users={users}
+          />
+        ) : (
+          <StoresPanel
+            stores={stores}
+            users={users}
+            onImportStores={handleImportStores}
+            onUpdateStore={handleUpdateStore}
+            onDeleteStore={handleDeleteStore}
+            onDeleteManyStores={handleDeleteManyStores}
+            onAddUser={handleAddUser}
+            onDeleteUser={handleDeleteUser}
+            onLogout={handleLogoutAll}
+            onNotify={notify}
+          />
+        )}
       </div>
     </div>
   );
