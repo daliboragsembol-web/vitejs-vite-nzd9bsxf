@@ -1,60 +1,67 @@
-import React from 'react';
-import { Plus } from 'lucide-react';
 import type { StoreRecord } from '../types/store';
-import type { SearchBranchesResult } from './podruzniciISifri';
 
-interface IzborPodruznicaListaProps {
-  searchInfo: SearchBranchesResult;
-  onSelectStore: (store: StoreRecord) => void;
-  actionLabel?: string;
+export function normalizeCodeKey(code: unknown): string {
+  return String(code || '').trim().toLowerCase();
 }
 
-export default function IzborPodruznicaLista({
-  searchInfo,
-  onSelectStore,
-  actionLabel = 'Одбери',
-}: IzborPodruznicaListaProps) {
-  if (searchInfo.matches.length === 0) return null;
+export function buildStoresCountByCode(
+  stores: StoreRecord[]
+): Map<string, number> {
+  const map = new Map<string, number>();
+  stores.forEach((s: any) => {
+    const key = normalizeCodeKey(s?.code);
+    if (!key) return;
+    map.set(key, (map.get(key) || 0) + 1);
+  });
+  return map;
+}
 
-  return (
-    <div className="rounded-xl border border-slate-200 divide-y divide-slate-100 bg-slate-50 max-h-64 overflow-y-auto">
-      {searchInfo.hasMultipleSameCode && (
-        <div className="px-3 py-2 bg-amber-50 text-amber-950 text-xs font-extrabold">
-          Шифрата [{searchInfo.matchedCodeLabel}] има{' '}
-          {searchInfo.matches.length} продажни места — одбери кое име /
-          подружница го сакаш:
-        </div>
-      )}
+export interface SearchBranchesResult {
+  matches: StoreRecord[];
+  hasMultipleSameCode: boolean;
+  matchedCodeLabel: string;
+}
 
-      {searchInfo.matches.map((st: any) => {
-        const subLocationHint = String(
-          st?.address || st?.city || st?.route || st?.location || ''
-        ).trim();
+export function searchStoresWithBranches(
+  stores: StoreRecord[],
+  rawQuery: string,
+  limit = 25
+): SearchBranchesResult {
+  const q = rawQuery.trim().toLowerCase();
+  if (!q) {
+    return {
+      matches: [],
+      hasMultipleSameCode: false,
+      matchedCodeLabel: '',
+    };
+  }
 
-        return (
-          <button
-            key={st.id}
-            type="button"
-            onClick={() => onSelectStore(st)}
-            className="w-full px-3 py-2 text-left text-sm flex items-center justify-between hover:bg-blue-50 gap-2"
-          >
-            <div className="min-w-0 flex-1">
-              <div className="font-bold text-slate-900 truncate">
-                [{st.code || '—'}] {st.name || 'Дуќан'}
-              </div>
-              {subLocationHint && (
-                <div className="text-xs text-slate-500 truncate">
-                  {subLocationHint}
-                </div>
-              )}
-            </div>
-            <span className="text-xs font-bold text-blue-700 inline-flex items-center gap-1 shrink-0">
-              <Plus className="w-3.5 h-3.5" />
-              {actionLabel}
-            </span>
-          </button>
-        );
-      })}
-    </div>
+  const exactCodeMatches = stores.filter(
+    (s: any) => normalizeCodeKey(s?.code) === q
   );
+
+  if (exactCodeMatches.length > 1) {
+    const sorted = [...exactCodeMatches].sort((a, b) =>
+      String(a.name || '').localeCompare(String(b.name || ''))
+    );
+    return {
+      matches: sorted.slice(0, limit),
+      hasMultipleSameCode: true,
+      matchedCodeLabel: String(exactCodeMatches[0]?.code || q).trim(),
+    };
+  }
+
+  const generalMatches = stores.filter(
+    (s: any) =>
+      normalizeCodeKey(s?.code).includes(q) ||
+      String(s?.name || '')
+        .toLowerCase()
+        .includes(q)
+  );
+
+  return {
+    matches: generalMatches.slice(0, limit),
+    hasMultipleSameCode: false,
+    matchedCodeLabel: '',
+  };
 }
