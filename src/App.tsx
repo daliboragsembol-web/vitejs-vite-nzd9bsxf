@@ -381,6 +381,8 @@ export default function App() {
 
   const handleRecordActivityLog = useCallback(
     (entry: RouteActivityLogEntry) => {
+      if (!entry?.id) return;
+
       setActivityLogs((prev) => {
         const idx = prev.findIndex((item) => item.id === entry.id);
         const updated =
@@ -389,12 +391,31 @@ export default function App() {
             : [entry, ...prev];
         // Чувај до последни 1500 логови за да остане брзо и компактно
         const trimmed = updated.slice(0, 1500);
-        void pushState(stores, users, driverRoutes, commNotes, trimmed);
+        persistLocal(stores, users, driverRoutes, commNotes, trimmed);
         return trimmed;
       });
     },
-    [stores, users, driverRoutes, commNotes, pushState]
+    [stores, users, driverRoutes, commNotes, persistLocal]
   );
+
+  useEffect(() => {
+    if (!CLOUD_BIN_URL || activityLogs.length === 0) return;
+
+    const timer = setTimeout(() => {
+      void saveToCloud({
+        stores,
+        users,
+        driverRoutes,
+        commNotes,
+        activityLogs,
+        updatedAt: Date.now(),
+      }).catch(() => {
+        // тивко игнорирај при позадински GPS sync
+      });
+    }, 15000);
+
+    return () => clearTimeout(timer);
+  }, [activityLogs, stores, users, driverRoutes, commNotes]);
 
   const combinedActivityLogs = useMemo<RouteActivityLogEntry[]>(() => {
     if (activityLogs.length > 0) {
