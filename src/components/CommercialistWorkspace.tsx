@@ -147,6 +147,7 @@ export default function CommercialistWorkspace({
   isSyncing,
   onSaveCommNote,
   onUpdateStore,
+  onRecordActivity,
   onRefresh,
   onLogout,
   onNotify,
