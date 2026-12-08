@@ -809,6 +809,16 @@ export default function DriverWorkspace({
   }, [stableMapIdsKey, storeById, resolvedShortUrls]);
 
   useEffect(() => {
+    if (!stableMapIdsKey) {
+      if (mapInstanceRef.current) {
+        mapInstanceRef.current.off();
+        mapInstanceRef.current.remove();
+        mapInstanceRef.current = null;
+      }
+    }
+  }, [stableMapIdsKey]);
+
+  useEffect(() => {
     if (!stableMapIdsKey || !mapContainerRef.current) return;
 
     const validCoords = mapPoints
@@ -823,24 +833,27 @@ export default function DriverWorkspace({
       .then((L) => {
         if (cancelled || !mapContainerRef.current || !L) return;
 
-        if (mapInstanceRef.current) {
-          mapInstanceRef.current.off();
-          mapInstanceRef.current.remove();
-          mapInstanceRef.current = null;
+        if (!mapInstanceRef.current) {
+          const map = L.map(mapContainerRef.current, {
+            zoomControl: true,
+            fadeAnimation: false,
+            zoomAnimation: false,
+            markerZoomAnimation: false,
+          });
+          L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+            attribution: '&copy; OpenStreetMap',
+            maxZoom: 19,
+          }).addTo(map);
+          mapInstanceRef.current = map;
         }
 
-        const map = L.map(mapContainerRef.current, {
-          zoomControl: true,
-          fadeAnimation: false,
-          zoomAnimation: false,
-          markerZoomAnimation: false,
-        });
-        mapInstanceRef.current = map;
+        const map = mapInstanceRef.current;
 
-        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-          attribution: '&copy; OpenStreetMap',
-          maxZoom: 19,
-        }).addTo(map);
+        map.eachLayer((layer: any) => {
+          if (layer instanceof L.Marker || layer instanceof L.Polyline) {
+            map.removeLayer(layer);
+          }
+        });
 
         mapPoints.forEach((pt) => {
           if (!pt.coords) return;
@@ -878,11 +891,6 @@ export default function DriverWorkspace({
 
     return () => {
       cancelled = true;
-      if (mapInstanceRef.current) {
-        mapInstanceRef.current.off();
-        mapInstanceRef.current.remove();
-        mapInstanceRef.current = null;
-      }
     };
   }, [stableMapIdsKey, mapPoints]);
 
