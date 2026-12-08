@@ -46,6 +46,7 @@ type CommScreen =
 
 const SAVED_COMM_ROUTES_KEY = 'ag_sembol_comm_saved_routes_v1';
 const DAILY_COMM_ROUTES_KEY = 'ag_sembol_comm_daily_routes_v1';
+const CALL_REQUIRED_TEXT = 'Јавување';
 
 const WEEKDAYS = [
   'Понеделник',
@@ -162,6 +163,24 @@ function calcDistanceKm(
   return 2 * R * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h));
 }
 
+function hasCallTag(text: string): boolean {
+  return text.toLowerCase().includes(CALL_REQUIRED_TEXT.toLowerCase());
+}
+
+function toggleCallTagInText(text: string, checked: boolean): string {
+  const parts = text
+    .split(',')
+    .map((p) => p.trim())
+    .filter(Boolean);
+  const withoutCall = parts.filter(
+    (p) => p.toLowerCase() !== CALL_REQUIRED_TEXT.toLowerCase()
+  );
+  if (checked) {
+    return [CALL_REQUIRED_TEXT, ...withoutCall].join(', ');
+  }
+  return withoutCall.join(', ');
+}
+
 export default function CommercialistWorkspace({
   user,
   stores,
@@ -198,6 +217,15 @@ export default function CommercialistWorkspace({
     Record<number, string>
   >({});
 
+  // Локација: рачно уредување по дуќан и GPS преземање
+  const [editingLocationStoreId, setEditingLocationStoreId] = useState<
+    string | null
+  >(null);
+  const [locationDraftText, setLocationDraftText] = useState<string>('');
+  const [gpsLoadingStoreId, setGpsLoadingStoreId] = useState<string | null>(
+    null
+  );
+
   useEffect(() => {
     if (screen !== 'route' || !onRecordActivity) return;
 
@@ -230,13 +258,11 @@ export default function CommercialistWorkspace({
     commKey,
   ]);
 
-  const [gpsLoadingStoreId, setGpsLoadingStoreId] = useState<string | null>(
-    null
-  );
-
   const [noteModalStoreId, setNoteModalStoreId] = useState<string | null>(null);
   const [noteModalText, setNoteModalText] = useState<string>('');
   const [noteModalPhone, setNoteModalPhone] = useState<string>('');
+  const [noteModalCallChecked, setNoteModalCallChecked] =
+    useState<boolean>(false);
   const [draftNotes, setDraftNotes] = useState<Record<string, string>>({});
 
   const [navBatchIndex, setNavBatchIndex] = useState<number>(0);
@@ -520,6 +546,26 @@ export default function CommercialistWorkspace({
     );
   };
 
+  const applyStoreLocationValue = (st: StoreRecord, rawValue: string) => {
+    const normalizedLoc = normalizeLocationToDecimal(rawValue);
+    const updatedStore: StoreRecord = {
+      ...st,
+      location: normalizedLoc,
+    };
+    onUpdateStore(updatedStore);
+    setExtraCreatedStores((prev) =>
+      prev.map((item) => (item.id === st.id ? updatedStore : item))
+    );
+    setEditingLocationStoreId(null);
+    setLocationDraftText('');
+    onNotify(
+      'success',
+      normalizedLoc
+        ? `Зачувана локација: ${normalizedLoc}`
+        : 'Локацијата е избришана.'
+    );
+  };
+
   const handleCaptureCurrentGps = (st: StoreRecord) => {
     if (!navigator.geolocation) {
       onNotify('error', 'Уредот не поддржува GPS локација.');
@@ -538,6 +584,9 @@ export default function CommercialistWorkspace({
         setExtraCreatedStores((prev) =>
           prev.map((item) => (item.id === st.id ? updatedStore : item))
         );
+        if (editingLocationStoreId === st.id) {
+          setLocationDraftText(decimalLoc);
+        }
         setGpsLoadingStoreId(null);
         onNotify(
           'success',
@@ -563,22 +612,30 @@ export default function CommercialistWorkspace({
   };
 
   const handleSelectQuickNoteOption = (optionText: string) => {
+    if (optionText.toLowerCase() === CALL_REQUIRED_TEXT.toLowerCase()) {
+      setNoteModalCallChecked(true);
+    }
     setNoteModalText((prev) => {
       const current = prev.trim();
       if (!current) return optionText;
-      if (current.includes(optionText)) return prev;
+      if (current.toLowerCase().includes(optionText.toLowerCase())) return prev;
       return `${current}, ${optionText}`;
     });
   };
 
+  const handleToggleCallCheckbox = (checked: boolean) => {
+    setNoteModalCallChecked(checked);
+    setNoteModalText((prev) => toggleCallTagInText(prev, checked));
+  };
+
   const handleSaveNoteFromModal = () => {
     if (!noteModalStoreId) return;
-    const trimmed = noteModalText;
+    const finalNote = toggleCallTagInText(noteModalText, noteModalCallChecked).trim();
     const trimmedPhone = noteModalPhone.trim();
     const st: any = storeById.get(noteModalStoreId);
 
-    setDraftNotes((prev) => ({ ...prev, [noteModalStoreId]: trimmed }));
-    onSaveCommNote(noteModalStoreId, commKey, trimmed);
+    setDraftNotes((prev) => ({ ...prev, [noteModalStoreId]: finalNote }));
+    onSaveCommNote(noteModalStoreId, commKey, finalNote);
 
     if (st && trimmedPhone !== String(st?.phone || st?.tel || '').trim()) {
       const updatedStore: StoreRecord = {
@@ -594,9 +651,10 @@ export default function CommercialistWorkspace({
     setNoteModalStoreId(null);
     setNoteModalText('');
     setNoteModalPhone('');
+    setNoteModalCallChecked(false);
     onNotify(
       'success',
-      trimmed.trim() || trimmedPhone
+      finalNote || trimmedPhone
         ? 'Зачувано.'
         : 'Забелешката е избришана.'
     );
@@ -926,7 +984,7 @@ export default function CommercialistWorkspace({
                 {totalKm > 0 && (
                   <span>
                     {' '}
-                    • Проценето растојание: <b>{totalKm.toFixed(1)} km</b>
+                    - Проценето растојание: <b>{totalKm.toFixed(1)} km</b>
                   </span>
                 )}
               </div>
@@ -1062,6 +1120,19 @@ export default function CommercialistWorkspace({
             </div>
           </div>
 
+          {/* Квадрат за јавување во забелешка */}
+          <label className="flex items-center gap-2.5 rounded-xl border border-amber-200 bg-amber-50/70 px-3 py-2 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={noteModalCallChecked}
+              onChange={(e) => handleToggleCallCheckbox(e.target.checked)}
+              className="w-4 h-4 rounded border-amber-400 text-amber-600 focus:ring-amber-500"
+            />
+            <span className="text-xs font-extrabold text-amber-950">
+              Квадрат за јавување (означи за јавување во забелешка)
+            </span>
+          </label>
+
           <div className="space-y-1.5">
             <div className="text-xs font-bold text-slate-600">
               Избор на текст:
@@ -1084,7 +1155,11 @@ export default function CommercialistWorkspace({
             rows={3}
             autoFocus
             value={noteModalText}
-            onChange={(e) => setNoteModalText(e.target.value)}
+            onChange={(e) => {
+              const val = e.target.value;
+              setNoteModalText(val);
+              setNoteModalCallChecked(hasCallTag(val));
+            }}
             placeholder="Внеси забелешка за денес..."
             className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white focus:outline-none focus:border-blue-500"
           />
@@ -1679,7 +1754,7 @@ export default function CommercialistWorkspace({
                           [{st.code || 'Без шифра'}] {st.name || 'Дуќан'}
                           {(st.address || st.city || st.location) && (
                             <span className="text-slate-500 font-normal ml-1.5">
-                              • {st.address || st.city || st.location}
+                              - {st.address || st.city || st.location}
                             </span>
                           )}
                         </div>
@@ -1737,7 +1812,7 @@ export default function CommercialistWorkspace({
                           [{st.code || 'Без шифра'}] {st.name || 'Дуќан'}
                           {(st.address || st.city || st.location) && (
                             <span className="text-slate-500 font-normal ml-1.5">
-                              • {st.address || st.city || st.location}
+                              - {st.address || st.city || st.location}
                             </span>
                           )}
                         </div>
@@ -1905,70 +1980,116 @@ export default function CommercialistWorkspace({
               ? activePosDrafts[idx]
               : String(idx + 1);
           const singleMapsUrl = buildSingleStopMapsUrl(id, storeById);
+          const isEditingLoc = editingLocationStoreId === st.id;
 
           return (
             <div
               key={`${id}-${idx}`}
-              className="bg-white rounded-xl border border-slate-200 px-3 py-2 flex items-center justify-between gap-2 shadow-sm"
+              className="bg-white rounded-xl border border-slate-200 px-3 py-2 space-y-1.5 shadow-sm"
             >
-              <div className="flex items-center gap-2 min-w-0">
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  aria-label={`Реден број за денес ${st.name || 'дуќан'}`}
-                  value={posVal}
-                  onChange={(e) => applyActivePositionChange(idx, e.target.value)}
-                  className="w-10 text-center rounded-lg border border-blue-300 bg-blue-50/40 px-1 py-0.5 text-xs font-extrabold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500 shrink-0"
-                />
-                <div className="min-w-0">
-                  <div className="text-xs font-extrabold text-slate-900 truncate">
-                    [{st.code || 'Без шифра'}] {st.name || 'Дуќан'}
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    aria-label={`Реден број за денес ${st.name || 'дуќан'}`}
+                    value={posVal}
+                    onChange={(e) => applyActivePositionChange(idx, e.target.value)}
+                    className="w-10 text-center rounded-lg border border-blue-300 bg-blue-50/40 px-1 py-0.5 text-xs font-extrabold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500 shrink-0"
+                  />
+                  <div className="min-w-0">
+                    <div className="text-xs font-extrabold text-slate-900 truncate">
+                      [{st.code || 'Без шифра'}] {st.name || 'Дуќан'}
+                    </div>
+                    {(st.address || st.city || st.location) && (
+                      <div className="text-[11px] text-slate-500 truncate">
+                        {st.address || st.city || st.location}
+                      </div>
+                    )}
+                    {noteVal && (
+                      <div className="text-[11px] font-semibold text-blue-700 truncate mt-0.5">
+                        Забелешка: {noteVal}
+                      </div>
+                    )}
+                    {renderStoreMissingInfoAlert(st)}
                   </div>
-                  {(st.address || st.city || st.location) && (
-                    <div className="text-[11px] text-slate-500 truncate">
-                      {st.address || st.city || st.location}
-                    </div>
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (isEditingLoc) {
+                        setEditingLocationStoreId(null);
+                        setLocationDraftText('');
+                      } else {
+                        setEditingLocationStoreId(st.id);
+                        setLocationDraftText(String(st?.location || '').trim());
+                      }
+                    }}
+                    className="px-2 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-950 border border-amber-200 text-[11px] font-bold"
+                  >
+                    Локација
+                  </button>
+                  <button
+                    type="button"
+                    disabled={gpsLoadingStoreId === st.id}
+                    onClick={() => handleCaptureCurrentGps(st)}
+                    className="p-2 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200"
+                    title="Запиши моментална GPS локација"
+                  >
+                    <Crosshair className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setNoteModalStoreId(id);
+                      setNoteModalText(noteVal);
+                      setNoteModalPhone(String(st?.phone || st?.tel || '').trim());
+                      setNoteModalCallChecked(hasCallTag(noteVal));
+                    }}
+                    className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 text-[11px] font-bold"
+                  >
+                    Белешка / Тел
+                  </button>
+                  {singleMapsUrl && (
+                    <button
+                      type="button"
+                      onClick={() => launchExternalUrl(singleMapsUrl)}
+                      className="px-2.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-bold"
+                    >
+                      Мапа
+                    </button>
                   )}
-                  {noteVal && (
-                    <div className="text-[11px] font-semibold text-blue-700 truncate mt-0.5">
-                      Забелешка: {noteVal}
-                    </div>
-                  )}
-                  {renderStoreMissingInfoAlert(st)}
                 </div>
               </div>
 
-              <div className="flex items-center gap-1.5 shrink-0">
-                <button
-                  type="button"
-                  disabled={gpsLoadingStoreId === st.id}
-                  onClick={() => handleCaptureCurrentGps(st)}
-                  className="p-2 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200"
-                  title="Запиши моментална GPS локација"
-                >
-                  <Crosshair className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setNoteModalStoreId(id);
-                    setNoteModalText(noteVal);
-                    setNoteModalPhone(String(st?.phone || st?.tel || '').trim());
-                  }}
-                  className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 text-[11px] font-bold"
-                >
-                  Белешка / Тел
-                </button>
-                {singleMapsUrl && (
+              {isEditingLoc && (
+                <div className="pt-1.5 border-t border-slate-100 flex flex-wrap items-center gap-1.5">
+                  <input
+                    type="text"
+                    value={locationDraftText}
+                    onChange={(e) => setLocationDraftText(e.target.value)}
+                    placeholder="Координати (42.0085, 20.9715) или Google Maps линк..."
+                    className="flex-1 min-w-[180px] rounded-lg border border-amber-300 px-2.5 py-1 text-xs bg-white focus:outline-none focus:border-amber-500"
+                  />
                   <button
                     type="button"
-                    onClick={() => launchExternalUrl(singleMapsUrl)}
-                    className="px-2.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-bold"
+                    disabled={gpsLoadingStoreId === st.id}
+                    onClick={() => handleCaptureCurrentGps(st)}
+                    className="px-2.5 py-1 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-950 text-[11px] font-extrabold"
                   >
-                    Мапа
+                    GPS сега
                   </button>
-                )}
-              </div>
+                  <button
+                    type="button"
+                    onClick={() => applyStoreLocationValue(st, locationDraftText)}
+                    className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-extrabold"
+                  >
+                    Зачувај локација
+                  </button>
+                </div>
+              )}
             </div>
           );
         })}
