@@ -489,6 +489,7 @@ export default function App() {
             commNotes={commNotes}
             isSyncing={isSyncing}
             onSaveCommNote={handleSaveCommNote}
+            onUpdateStore={handleUpdateStore}
             onRefresh={() => void pullLatestFromCloud(true)}
             onLogout={handleLogoutAll}
             onNotify={notify}
