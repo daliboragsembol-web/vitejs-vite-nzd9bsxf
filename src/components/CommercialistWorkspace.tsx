@@ -361,6 +361,14 @@ export default function CommercialistWorkspace({
     });
   };
 
+  const handleSaveNotVisitedReason = (storeId: string, reasonText: string) => {
+    const clean = reasonText.trim();
+    if (!clean) return;
+    setDraftNotes((prev) => ({ ...prev, [storeId]: clean }));
+    onSaveCommNote(storeId, commKey, clean);
+    onNotify('success', `Зачувано: ${clean}`);
+  };
+
   const getNoteValue = (storeId: string): string => {
     if (Object.prototype.hasOwnProperty.call(draftNotes, storeId)) {
       return draftNotes[storeId];
@@ -815,162 +823,4 @@ export default function CommercialistWorkspace({
 
   return (
     <div className="space-y-2">
-      <div className="bg-white rounded-2xl border border-slate-200 px-4 py-3 flex flex-wrap items-center justify-between gap-2 shadow-sm">
-        <div>
-          <h2 className="text-base font-extrabold text-slate-900">
-            Рута ({commKey})
-          </h2>
-          <p className="text-xs text-slate-500">
-            Датум: {todayKey} • Вкупно во рута: {activeStoreIds.length} •{' '}
-            <span className="font-semibold text-blue-700">
-              {hasDailyOverrideToday
-                ? 'Дневна измена (само за денес)'
-                : 'Постојана рута'}
-            </span>
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setFullRouteMapIds([...activeStoreIds])}
-            className="px-3 py-1.5 rounded-xl bg-sky-50 text-sky-900 border border-sky-200 text-xs font-extrabold inline-flex items-center gap-1.5"
-          >
-            <MapIcon className="w-4 h-4" />
-            Види ја цела рута на мапа
-          </button>
-          <button
-            type="button"
-            onClick={onRefresh}
-            className="px-3 py-1.5 rounded-xl bg-slate-100 text-slate-800 text-xs font-bold inline-flex items-center gap-1.5"
-          >
-            <RefreshCw
-              className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`}
-            />
-            Освежи
-          </button>
-          <button
-            type="button"
-            onClick={() => setScreen('menu')}
-            className="px-3 py-1.5 rounded-xl bg-slate-100 text-slate-800 text-xs font-bold"
-          >
-            Мени
-          </button>
-          <button
-            type="button"
-            onClick={onLogout}
-            className="px-3 py-1.5 rounded-xl bg-rose-50 text-rose-700 text-xs font-bold inline-flex items-center gap-1.5"
-          >
-            <LogOut className="w-3.5 h-3.5" />
-            Одјави се
-          </button>
-        </div>
-      </div>
-
-      <div className="bg-white rounded-2xl border border-slate-200 p-3 space-y-2.5 shadow-sm">
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-          <div>
-            <label className="block text-xs font-bold text-slate-700 mb-1">
-              Комерцијалист
-            </label>
-            <select
-              value={routeComm}
-              onChange={(e) => setRouteComm(e.target.value)}
-              className="w-full rounded-xl border border-slate-300 px-3 py-1.5 text-sm bg-white"
-            >
-              <option value="">-- Избери комерцијалист --</option>
-              {commercialistsList.map((c) => (
-                <option key={c} value={c}>
-                  {c}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div>
-            <label className="block text-xs font-bold text-slate-700 mb-1">
-              Ден
-            </label>
-            <select
-              value={routeDay}
-              onChange={(e) => setRouteDay(e.target.value)}
-              className="w-full rounded-xl border border-slate-300 px-3 py-1.5 text-sm bg-white"
-            >
-              <option value="">-- Сите денови --</option>
-              {daysList.map((d) => (
-                <option key={d} value={d}>
-                  {d}
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
-
-        <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => handleStartOrContinueNavigation(activeStoreIds)}
-            className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-extrabold inline-flex items-center gap-2 shadow-sm"
-          >
-            <Navigation className="w-4 h-4" />
-            {hasMultipleBatches && navStarted
-              ? `Продолжи со рутата (дел ${navBatchIndex + 1}/${activeBatches.length})`
-              : 'Навигација'}
-          </button>
-
-          <button
-            type="button"
-            onClick={handleApplySuggestedOrderToActive}
-            className="px-3.5 py-2 rounded-xl bg-indigo-50 text-indigo-900 border border-indigo-200 text-xs font-extrabold inline-flex items-center gap-1.5"
-          >
-            <Sparkles className="w-4 h-4" />
-            Предложи рута (за денес)
-          </button>
-
-          {hasDailyOverrideToday && (
-            <button
-              type="button"
-              onClick={handleResetDailyOverrideToPermanent}
-              className="px-3 py-2 rounded-xl bg-amber-50 text-amber-950 border border-amber-200 text-xs font-extrabold inline-flex items-center gap-1.5"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-              Врати постојана рута
-            </button>
-          )}
-        </div>
-      </div>
-
-      <div className="space-y-1">
-        {activeStoreIds.map((id, idx) => {
-          const st = storeById.get(id);
-          if (!st) return null;
-          return (
-            <RutaStoreCard
-              key={`${id}-${idx}`}
-              store={st}
-              index={idx}
-              posDraftValue={activePosDrafts[idx]}
-              noteValue={getNoteValue(id)}
-              isCompleted={completedStoreIds.includes(String(id))}
-              singleMapsUrl={buildSingleStopMapsUrl(id, storeById)}
-              onPositionChange={applyActivePositionChange}
-              onToggleCompleted={handleToggleCompletedStore}
-              onOpenNavigation={(url) => {
-                if (!url) {
-                  onNotify('error', 'Нема локација за навигација.');
-                  return;
-                }
-                launchExternalUrl(url);
-              }}
-              onOpenNoteModal={(targetStore) =>
-                setNoteModalStoreId(String(targetStore.id))
-              }
-            />
-          );
-        })}
-      </div>
-
-      {renderNoteModalWrapper()}
-      {renderFullRouteMapModal()}
-    </div>
-  );
-}
+      <div className
