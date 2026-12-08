@@ -797,7 +797,8 @@ export default function CommercialistWorkspace({
         coords,
       };
     });
-  }, [stableMapIdsKey, storeById]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stableMapIdsKey]);
 
   useEffect(() => {
     if (!stableMapIdsKey || !mapContainerRef.current) return;
@@ -808,6 +809,7 @@ export default function CommercialistWorkspace({
         if (cancelled || !mapContainerRef.current || !L) return;
 
         if (mapInstanceRef.current) {
+          mapInstanceRef.current.off();
           mapInstanceRef.current.remove();
           mapInstanceRef.current = null;
         }
@@ -828,6 +830,9 @@ export default function CommercialistWorkspace({
 
         const map = L.map(mapContainerRef.current, {
           zoomControl: true,
+          fadeAnimation: false,
+          zoomAnimation: false,
+          markerZoomAnimation: false,
         }).setView(center as [number, number], validPts.length > 0 ? 12 : 8);
         mapInstanceRef.current = map;
 
@@ -863,15 +868,12 @@ export default function CommercialistWorkspace({
           });
 
           if (latLngs.length > 1) {
-            map.fitBounds(L.latLngBounds(latLngs), { padding: [30, 30] });
+            map.fitBounds(L.latLngBounds(latLngs), {
+              padding: [30, 30],
+              animate: false,
+            });
           }
         }
-
-        setTimeout(() => {
-          if (!cancelled && mapInstanceRef.current) {
-            mapInstanceRef.current.invalidateSize();
-          }
-        }, 120);
       })
       .catch(() => {
         // Игнорирај ако нема интернет за мапа
@@ -880,11 +882,12 @@ export default function CommercialistWorkspace({
     return () => {
       cancelled = true;
       if (mapInstanceRef.current) {
+        mapInstanceRef.current.off();
         mapInstanceRef.current.remove();
         mapInstanceRef.current = null;
       }
     };
-  }, [stableMapIdsKey]);
+  }, [stableMapIdsKey, mapPoints]);
 
   const activeBatches = useMemo(
     () => getRouteBatches(activeStoreIds),
