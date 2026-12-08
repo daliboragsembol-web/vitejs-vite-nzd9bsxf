@@ -117,6 +117,7 @@ export default function DriverWorkspace({
   commNotes,
   isSyncing,
   onSaveRoute,
+  onRecordActivity,
   onRefresh,
   onLogout,
   onNotify,
