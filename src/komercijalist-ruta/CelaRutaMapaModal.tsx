@@ -1,11 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { X, ExternalLink, MapPin } from 'lucide-react';
+import { X, MapPin } from 'lucide-react';
 import type { StoreRecord } from '../types/store';
 import { parseLatLng } from '../predlog-ruta/predlogRuta';
-import {
-  buildSingleStopMapsUrl,
-  launchExternalUrl,
-} from '../navigacija/navigacija';
 import { calcDistanceKm } from './commRouteStorage';
 
 interface CelaRutaMapaModalProps {
@@ -20,44 +16,62 @@ declare global {
   }
 }
 
-function loadLeafletOnce(): Promise<any> {
+function injectCss(id: string, href: string) {
+  if (document.getElementById(id)) return;
+  const link = document.createElement('link');
+  link.id = id;
+  link.rel = 'stylesheet';
+  link.href = href;
+  document.head.appendChild(link);
+}
+
+function injectScript(id: string, src: string): Promise<any> {
   return new Promise((resolve, reject) => {
-    if (typeof window !== 'undefined' && window.L) {
+    if (window.L) {
       resolve(window.L);
       return;
     }
-
-    if (!document.getElementById('leaflet-css-link')) {
-      const css = document.createElement('link');
-      css.id = 'leaflet-css-link';
-      css.rel = 'stylesheet';
-      css.href = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css';
-      document.head.appendChild(css);
-    }
-
-    const existing = document.getElementById(
-      'leaflet-js-script'
-    ) as HTMLScriptElement | null;
+    const existing = document.getElementById(id) as HTMLScriptElement | null;
     if (existing) {
-      if (window.L) {
-        resolve(window.L);
-        return;
-      }
       existing.addEventListener('load', () =>
         window.L ? resolve(window.L) : reject()
       );
       existing.addEventListener('error', reject);
       return;
     }
-
-    const js = document.createElement('script');
-    js.id = 'leaflet-js-script';
-    js.src = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';
-    js.async = true;
-    js.onload = () => (window.L ? resolve(window.L) : reject());
-    js.onerror = reject;
-    document.body.appendChild(js);
+    const script = document.createElement('script');
+    script.id = id;
+    script.src = src;
+    script.async = true;
+    script.onload = () => (window.L ? resolve(window.L) : reject());
+    script.onerror = reject;
+    document.body.appendChild(script);
   });
+}
+
+async function ensureLeaflet(): Promise<any> {
+  if (typeof window !== 'undefined' && window.L) return window.L;
+
+  injectCss(
+    'leaflet-css-primary',
+    'https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css'
+  );
+
+  try {
+    return await injectScript(
+      'leaflet-js-primary',
+      'https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js'
+    );
+  } catch {
+    injectCss(
+      'leaflet-css-fallback',
+      'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css'
+    );
+    return await injectScript(
+      'leaflet-js-fallback',
+      'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js'
+    );
+  }
 }
 
 export default function CelaRutaMapaModal({
@@ -67,7 +81,9 @@ export default function CelaRutaMapaModal({
 }: CelaRutaMapaModalProps) {
   const mapRef = useRef<HTMLDivElement | null>(null);
   const leafletMapRef = useRef<any>(null);
-  const [mapReady, setMapReady] = useState<boolean>(false);
+  const [mapStatus, setMapStatus] = useState<'loading' | 'ready' | 'error'>(
+    'loading'
+  );
 
   const isOpen = Array.isArray(storeIds);
   const safeIds = isOpen ? storeIds : [];
@@ -80,7 +96,6 @@ export default function CelaRutaMapaModal({
       code: st?.code || '—',
       name: st?.name || 'Дуќан',
       coords: parseLatLng(st),
-      singleUrl: buildSingleStopMapsUrl(String(id), storeById),
     };
   });
 
@@ -97,13 +112,13 @@ export default function CelaRutaMapaModal({
   useEffect(() => {
     if (!isOpen) return;
 
-    setMapReady(false);
+    setMapStatus('loading');
     let cancelled = false;
 
     const timer = setTimeout(() => {
       if (cancelled || !mapRef.current) return;
 
-      loadLeafletOnce()
+      ensureLeaflet()
         .then((L) => {
           if (cancelled || !mapRef.current || !L) return;
 
@@ -128,9 +143,13 @@ export default function CelaRutaMapaModal({
             const lng = pt.coords!.lng;
             latLngs.push([lat, lng]);
 
+            const isFirst = pt.index === 1;
+            const isLast = pt.index === items.length;
+            const bg = isFirst ? '#16a34a' : isLast ? '#dc2626' : '#2563eb';
+
             const icon = L.divIcon({
-              className: 'ruta-num-marker',
-              html: `<div style="background:#2563eb;color:#fff;border:2px solid #fff;border-radius:9999px;width:26px;height:26px;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:11px;box-shadow:0 2px 6px rgba(0,0,0,0.35);">${pt.index}</div>`,
+              className: 'ruta-num-pin',
+              html: `<div style="background:${bg};color:#fff;border:2px solid #fff;border-radius:9999px;width:26px;height:26px;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:11px;box-shadow:0 2px 6px rgba(0,0,0,0.35);">${pt.index}</div>`,
               iconSize: [26, 26],
               iconAnchor: [13, 13],
             });
@@ -143,27 +162,28 @@ export default function CelaRutaMapaModal({
           if (latLngs.length > 1) {
             L.polyline(latLngs, {
               color: '#2563eb',
-              weight: 3,
-              opacity: 0.8,
+              weight: 3.5,
+              opacity: 0.85,
             }).addTo(map);
           }
 
           if (latLngs.length === 1) {
             map.setView(latLngs[0], 15);
           } else if (latLngs.length > 1) {
-            map.fitBounds(latLngs, { padding: [30, 30] });
+            map.fitBounds(latLngs, { padding: [32, 32] });
           }
 
           leafletMapRef.current = map;
-          setMapReady(true);
+          setMapStatus('ready');
+
           setTimeout(() => {
             leafletMapRef.current?.invalidateSize?.();
           }, 150);
         })
         .catch(() => {
-          if (!cancelled) setMapReady(false);
+          if (!cancelled) setMapStatus('error');
         });
-    }, 60);
+    }, 80);
 
     return () => {
       cancelled = true;
@@ -183,7 +203,7 @@ export default function CelaRutaMapaModal({
       onClick={onClose}
     >
       <div
-        className="bg-white rounded-2xl border border-slate-200 max-w-3xl w-full p-3.5 space-y-2.5 shadow-2xl max-h-[92vh] overflow-y-auto"
+        className="bg-white rounded-2xl border border-slate-200 max-w-4xl w-full p-3.5 space-y-2.5 shadow-2xl max-h-[94vh] overflow-y-auto"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-2">
@@ -192,13 +212,16 @@ export default function CelaRutaMapaModal({
               Цела рута на мапа ({safeIds.length} дуќани)
             </div>
             <div className="text-xs text-slate-600">
-              Со координати: <b>{validPoints.length}</b>/{safeIds.length}
+              Прикажани на мапа: <b>{validPoints.length}</b> / {safeIds.length}
               {totalKm > 0 && (
                 <span>
                   {' '}
-                  • Вкупно растојание: <b>{totalKm.toFixed(1)} km</b>
+                  • Вкупна идеална линија: <b>{totalKm.toFixed(1)} km</b>
                 </span>
               )}
+              <span className="ml-2 text-[11px] text-slate-500">
+                (Зелен = #1 старт, Црвен = крај)
+              </span>
             </div>
           </div>
           <button
@@ -210,21 +233,23 @@ export default function CelaRutaMapaModal({
           </button>
         </div>
 
-        <div className="relative w-full h-72 md:h-96 rounded-xl border border-slate-300 bg-slate-100 overflow-hidden">
+        <div className="relative w-full h-80 md:h-[430px] rounded-xl border border-slate-300 bg-slate-100 overflow-hidden">
           <div ref={mapRef} className="w-full h-full" />
-          {!mapReady && (
-            <div className="absolute inset-0 flex flex-col items-center justify-center gap-1 text-xs font-bold text-slate-600 bg-slate-100/90 p-3 text-center">
-              <MapPin className="w-5 h-5 text-blue-600" />
-              <span>
-                Се вчитува мапата... Ако нема интернет за мапата, сите{' '}
-                {safeIds.length} точки (1..{safeIds.length}) се подолу во
-                листата.
-              </span>
+          {mapStatus === 'loading' && (
+            <div className="absolute inset-0 flex items-center justify-center gap-1.5 text-xs font-bold text-slate-700 bg-slate-100/90">
+              <MapPin className="w-4 h-4 text-blue-600 animate-bounce" />
+              <span>Се вчитува мапата со сите точки...</span>
+            </div>
+          )}
+          {mapStatus === 'error' && (
+            <div className="absolute inset-0 flex items-center justify-center text-xs font-bold text-rose-700 bg-rose-50/95 p-4 text-center">
+              Мапата не можеше да се вчита. Провери интернет конекција и отвори
+              повторно.
             </div>
           )}
         </div>
 
-        <div className="border border-slate-200 rounded-xl divide-y divide-slate-100 max-h-56 overflow-y-auto">
+        <div className="border border-slate-200 rounded-xl divide-y divide-slate-100 max-h-48 overflow-y-auto">
           {items.map((pt, idx) => (
             <div
               key={`${pt.id}-${pt.index}`}
@@ -249,16 +274,6 @@ export default function CelaRutaMapaModal({
                   </span>
                 )}
               </div>
-              {pt.singleUrl && (
-                <button
-                  type="button"
-                  onClick={() => launchExternalUrl(pt.singleUrl!)}
-                  className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 text-[11px] font-bold inline-flex items-center gap-1 shrink-0"
-                >
-                  <ExternalLink className="w-3 h-3" />
-                  Навигација
-                </button>
-              )}
             </div>
           ))}
         </div>
