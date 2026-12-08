@@ -191,7 +191,20 @@ export default function DriverWorkspace({
     });
     return map;
   }, [safeNotes]);
+useEffect(() => {
+    if (screen !== 'active' || !activeRoute || !onRecordActivity) return;
 
+    const plannedStores = (activeRoute.stops || [])
+      .map((st) => storeById.get(String(st.storeId)))
+      .filter(Boolean);
+
+    return startUserGpsTracking({
+      username: driverKey,
+      role: 'driver',
+      plannedStores,
+      onRecordActivity,
+    });
+  }, [screen, activeRoute, onRecordActivity, storeById, driverKey]);
   const getStoreNote = (st?: StoreRecord, storeId?: string) => {
     const id = String(storeId || st?.id || '');
     const parts = [
