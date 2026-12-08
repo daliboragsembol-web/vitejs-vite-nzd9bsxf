@@ -88,6 +88,7 @@ interface CommercialistWorkspaceProps {
     noteText: string
   ) => void;
   onUpdateStore: (updated: StoreRecord) => void;
+  onRecordActivity?: (entry: any) => void;
   onRefresh: () => void;
   onLogout: () => void;
   onNotify: (type: 'success' | 'error', text: string) => void;
