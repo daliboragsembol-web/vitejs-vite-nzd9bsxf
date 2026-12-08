@@ -183,7 +183,30 @@ export default function CommercialistWorkspace({
       }
     >
   >({});
+useEffect(() => {
+    if (screen !== 'route' || !onRecordActivity) return;
 
+    const storeMap = new Map<string, StoreRecord>();
+    safeStores.forEach((s) => {
+      if (s?.id) storeMap.set(String(s.id), s);
+    });
+    extraCreatedStores.forEach((s) => {
+      if (s?.id && !storeMap.has(String(s.id))) {
+        storeMap.set(String(s.id), s);
+      }
+    });
+
+    const plannedStores = (activeStoreIds || [])
+      .map((id) => storeMap.get(String(id)))
+      .filter((s): s is StoreRecord => Boolean(s));
+
+    return startUserGpsTracking({
+      username: commKey,
+      role: 'commercialist',
+      plannedStores,
+      onRecordActivity,
+    });
+  }, [screen, onRecordActivity, safeStores, extraCreatedStores, activeStoreIds, commKey]);
   const [editingCodeStoreId, setEditingCodeStoreId] = useState<string | null>(
     null
   );
