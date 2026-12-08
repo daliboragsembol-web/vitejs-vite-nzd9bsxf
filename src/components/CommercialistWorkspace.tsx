@@ -15,16 +15,11 @@ import {
   Sparkles,
   UserPlus,
   ExternalLink,
-  Check,
-  Minus,
+  RotateCcw,
 } from 'lucide-react';
 import type { StoreRecord } from '../types/store';
 import { startUserGpsTracking } from '../utils/gpsTracker';
-import type {
-  AppUser,
-  CommercialistDeliveryNote,
-  DelayReasonType,
-} from '../App';
+import type { AppUser, CommercialistDeliveryNote } from '../App';
 import { getTodayDateKey } from '../App';
 import {
   parseLatLng,
@@ -50,6 +45,7 @@ type CommScreen =
   | 'create_new_manual';
 
 const SAVED_COMM_ROUTES_KEY = 'ag_sembol_comm_saved_routes_v1';
+const DAILY_COMM_ROUTES_KEY = 'ag_sembol_comm_daily_routes_v1';
 
 const WEEKDAYS = [
   'Понеделник',
@@ -61,16 +57,17 @@ const WEEKDAYS = [
   'Недела',
 ];
 
-const DELAY_REASONS: DelayReasonType[] = [
-  'Не ја сака робата',
-  'Нема пари',
-  'Затворен дуќан',
-  'Погрешна локација',
-  'Останато',
-];
-
 interface SavedCommRouteTemplate {
   key: string;
+  comm: string;
+  day: string;
+  storeIds: string[];
+  updatedAt: number;
+}
+
+interface DailyCommRouteOverride {
+  key: string;
+  dateKey: string;
   comm: string;
   day: string;
   storeIds: string[];
@@ -115,8 +112,33 @@ function persistSavedTemplates(
   }
 }
 
+function loadDailyOverrides(): Record<string, DailyCommRouteOverride> {
+  try {
+    const raw = localStorage.getItem(DAILY_COMM_ROUTES_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function persistDailyOverrides(
+  overrides: Record<string, DailyCommRouteOverride>
+) {
+  try {
+    localStorage.setItem(DAILY_COMM_ROUTES_KEY, JSON.stringify(overrides));
+  } catch {
+    // Игнорирај ако локалната меморија е полна
+  }
+}
+
 function makeComboKey(comm: string, day: string): string {
   return `${comm.trim().toLowerCase()}|${day.trim().toLowerCase()}`;
+}
+
+function makeDailyKey(dateKey: string, comm: string, day: string): string {
+  return `${dateKey}|${makeComboKey(comm, day)}`;
 }
 
 function cleanPhoneHref(phone: string): string {
@@ -161,6 +183,9 @@ export default function CommercialistWorkspace({
   const [savedTemplates, setSavedTemplates] = useState<
     Record<string, SavedCommRouteTemplate>
   >(loadSavedTemplates);
+  const [dailyOverrides, setDailyOverrides] = useState<
+    Record<string, DailyCommRouteOverride>
+  >(loadDailyOverrides);
 
   const [extraCreatedStores, setExtraCreatedStores] = useState<StoreRecord[]>(
     []
@@ -173,17 +198,7 @@ export default function CommercialistWorkspace({
     Record<number, string>
   >({});
 
-  const [visitStatusMap, setVisitStatusMap] = useState<
-    Record<
-      string,
-      {
-        status: 'pending' | 'completed' | 'delayed';
-        reason?: DelayReasonType;
-        note?: string;
-      }
-    >
-  >({});
-useEffect(() => {
+  useEffect(() => {
     if (screen !== 'route' || !onRecordActivity) return;
 
     const storeMap = new Map<string, StoreRecord>();
@@ -206,11 +221,14 @@ useEffect(() => {
       plannedStores,
       onRecordActivity,
     });
-  }, [screen, onRecordActivity, safeStores, extraCreatedStores, activeStoreIds, commKey]);
-  const [editingCodeStoreId, setEditingCodeStoreId] = useState<string | null>(
-    null
-  );
-  const [codeInputDraft, setCodeInputDraft] = useState<string>('');
+  }, [
+    screen,
+    onRecordActivity,
+    safeStores,
+    extraCreatedStores,
+    activeStoreIds,
+    commKey,
+  ]);
 
   const [gpsLoadingStoreId, setGpsLoadingStoreId] = useState<string | null>(
     null
@@ -338,10 +356,33 @@ useEffect(() => {
     });
   };
 
+  const currentDailyKey = useMemo(
+    () => makeDailyKey(todayKey, routeComm, routeDay),
+    [todayKey, routeComm, routeDay]
+  );
+
+  const hasDailyOverrideToday = useMemo(() => {
+    if (!routeComm && !routeDay) return false;
+    const item = dailyOverrides[currentDailyKey];
+    return Boolean(item && item.dateKey === todayKey && item.storeIds.length > 0);
+  }, [dailyOverrides, currentDailyKey, todayKey, routeComm, routeDay]);
+
   useEffect(() => {
     if (!routeComm && !routeDay) {
       setActiveStoreIds([]);
       return;
+    }
+
+    const dailyItem = dailyOverrides[currentDailyKey];
+    if (dailyItem && dailyItem.dateKey === todayKey && dailyItem.storeIds.length > 0) {
+      const validDaily = dailyItem.storeIds.filter((id) => storeById.has(id));
+      if (validDaily.length > 0) {
+        setActiveStoreIds(validDaily);
+        setActivePosDrafts({});
+        setNavBatchIndex(0);
+        setNavStarted(false);
+        return;
+      }
     }
 
     const comboKey = makeComboKey(routeComm, routeDay);
@@ -356,7 +397,57 @@ useEffect(() => {
     setActivePosDrafts({});
     setNavBatchIndex(0);
     setNavStarted(false);
-  }, [routeComm, routeDay, savedTemplates, storeById]);
+  }, [
+    routeComm,
+    routeDay,
+    currentDailyKey,
+    todayKey,
+    dailyOverrides,
+    savedTemplates,
+    storeById,
+  ]);
+
+  const saveDailyOverrideForToday = (nextIds: string[]) => {
+    if (!routeComm && !routeDay) return;
+    const nextOverrides: Record<string, DailyCommRouteOverride> = {
+      ...dailyOverrides,
+      [currentDailyKey]: {
+        key: currentDailyKey,
+        dateKey: todayKey,
+        comm: routeComm,
+        day: routeDay,
+        storeIds: nextIds,
+        updatedAt: Date.now(),
+      },
+    };
+    setDailyOverrides(nextOverrides);
+    persistDailyOverrides(nextOverrides);
+  };
+
+  const handleResetDailyOverrideToPermanent = () => {
+    if (!routeComm && !routeDay) return;
+    const nextOverrides = { ...dailyOverrides };
+    delete nextOverrides[currentDailyKey];
+    setDailyOverrides(nextOverrides);
+    persistDailyOverrides(nextOverrides);
+
+    const comboKey = makeComboKey(routeComm, routeDay);
+    const saved = savedTemplates[comboKey];
+    if (saved && saved.storeIds.length > 0) {
+      setActiveStoreIds(saved.storeIds.filter((id) => storeById.has(id)));
+    } else {
+      setActiveStoreIds(
+        filterStoresByCriteria(routeComm, routeDay).map((s) => String(s.id))
+      );
+    }
+    setActivePosDrafts({});
+    setNavBatchIndex(0);
+    setNavStarted(false);
+    onNotify(
+      'success',
+      'Вратена е постојаната рута за денес (дневните измени се поништени).'
+    );
+  };
 
   const handleStartOrContinueNavigation = (storeIds: string[]) => {
     if (!storeIds.length) {
@@ -389,12 +480,13 @@ useEffect(() => {
     if (activeStoreIds.length <= 1) return;
     const suggested = buildSuggestedOrder(activeStoreIds, storeById);
     setActiveStoreIds(suggested);
+    saveDailyOverrideForToday(suggested);
     setActivePosDrafts({});
     setNavBatchIndex(0);
     setNavStarted(false);
     onNotify(
       'success',
-      'Пресметан е најкраткиот редослед за возење според растојание.'
+      'Пресметан е најкраткиот редослед за денес (постојаната рута останува непроменета).'
     );
   };
 
@@ -420,10 +512,11 @@ useEffect(() => {
     copy.splice(clampedTargetIdx, 0, movedItem);
 
     setActiveStoreIds(copy);
+    saveDailyOverrideForToday(copy);
     setActivePosDrafts({});
     onNotify(
       'success',
-      `Привремено поместено на позиција #${clampedTargetIdx + 1}.`
+      `Дневна измена за денес: поместено на позиција #${clampedTargetIdx + 1}.`
     );
   };
 
@@ -462,37 +555,11 @@ useEffect(() => {
     );
   };
 
-  const handleSaveCode = (st: StoreRecord) => {
-    const clean = codeInputDraft.trim();
-    if (!clean) {
-      onNotify('error', 'Внеси шифра на дуќанот.');
-      return;
-    }
-    const updatedStore: StoreRecord = {
-      ...st,
-      code: clean,
-    };
-    onUpdateStore(updatedStore);
-    setExtraCreatedStores((prev) =>
-      prev.map((item) => (item.id === st.id ? updatedStore : item))
-    );
-    setEditingCodeStoreId(null);
-    setCodeInputDraft('');
-    onNotify('success', `Шифрата (${clean}) е зачувана во главната база.`);
-  };
-
   const getNoteValue = (storeId: string): string => {
     if (Object.prototype.hasOwnProperty.call(draftNotes, storeId)) {
       return draftNotes[storeId];
     }
     return todayNotesMap.get(storeId) || '';
-  };
-
-  const openNoteModalForStore = (storeId: string) => {
-    const st: any = storeById.get(storeId);
-    setNoteModalStoreId(storeId);
-    setNoteModalText(getNoteValue(storeId));
-    setNoteModalPhone(String(st?.phone || st?.tel || '').trim());
   };
 
   const handleSelectQuickNoteOption = (optionText: string) => {
@@ -637,7 +704,7 @@ useEffect(() => {
     setScreen('route');
     onNotify(
       'success',
-      `Новата рута (${manualDraftStoreIds.length} дуќани) е зачувана и активирана.`
+      `Новата постојана рута (${manualDraftStoreIds.length} дуќани) е зачувана и активирана.`
     );
   };
 
@@ -692,7 +759,7 @@ useEffect(() => {
     setCreatePosDrafts({});
     onNotify(
       'success',
-      'Пресметан е најкраткиот редослед за возење според растојание.'
+      'Пресметан е најкраткиот редослед за постојаната рута.'
     );
   };
 
@@ -760,12 +827,18 @@ useEffect(() => {
     if (!savePermanentTemplate()) return;
     onNotify(
       'success',
-      `Постојаната рута (${createSelectedIds.length} дуќани) е зачувана за следните недели.`
+      `Постојаната рута (${createSelectedIds.length} дуќани) е зачувана за стално.`
     );
   };
 
   const handleActivateCreatedRoute = () => {
     if (!savePermanentTemplate()) return;
+    const targetDailyKey = makeDailyKey(todayKey, createComm, createDay);
+    const nextOverrides = { ...dailyOverrides };
+    delete nextOverrides[targetDailyKey];
+    setDailyOverrides(nextOverrides);
+    persistDailyOverrides(nextOverrides);
+
     setRouteComm(createComm);
     setRouteDay(createDay);
     setActiveStoreIds([...createSelectedIds]);
@@ -773,7 +846,7 @@ useEffect(() => {
     setNavStarted(false);
     onNotify(
       'success',
-      `Рутата е зачувана и активирана (${createSelectedIds.length} дуќани).`
+      `Постојаната рута е зачувана и активирана (${createSelectedIds.length} дуќани).`
     );
     setScreen('route');
   };
@@ -1012,31 +1085,17 @@ useEffect(() => {
             autoFocus
             value={noteModalText}
             onChange={(e) => setNoteModalText(e.target.value)}
-            placeholder="Внеси или дополни забелешка..."
-            className="w-full rounded-xl border border-slate-300 p-3 text-sm bg-white focus:outline-none focus:border-blue-500"
+            placeholder="Внеси забелешка за денес..."
+            className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white focus:outline-none focus:border-blue-500"
           />
 
-          {st && (
-            <button
-              type="button"
-              disabled={gpsLoadingStoreId === st.id}
-              onClick={() => handleCaptureCurrentGps(st)}
-              className="w-full px-3.5 py-2.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-950 border border-amber-200 text-xs font-extrabold inline-flex items-center justify-center gap-1.5"
-            >
-              <Crosshair className="w-4 h-4" />
-              {gpsLoadingStoreId === st.id
-                ? 'Се презема моменталната локација...'
-                : 'Внеси ја моменталната локација'}
-            </button>
-          )}
-
-          <div className="flex items-center justify-end gap-2 pt-1">
+          <div className="flex items-center justify-end gap-2">
             <button
               type="button"
               onClick={() => setNoteModalStoreId(null)}
-              className="px-3.5 py-2 rounded-xl bg-slate-100 text-slate-800 text-xs font-bold"
+              className="px-3.5 py-2 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold"
             >
-              Затвори
+              Откажи
             </button>
             <button
               type="button"
@@ -1102,8 +1161,8 @@ useEffect(() => {
               Рута
             </div>
             <div className="mt-0.5 text-xs text-slate-600">
-              Отвори ја рутата, прегледај дуќани, внеси забелешка или телефон,
-              локација или шифра и пушти навигација.
+              Дневна рута за денес: редоследот што го менуваш тука важи само
+              за денес, забелешки, телефон, локација и навигација.
             </div>
           </button>
 
@@ -1122,8 +1181,8 @@ useEffect(() => {
               Креирај рута
             </div>
             <div className="mt-0.5 text-xs text-slate-600">
-              Избери постоечки дуќани или креирај нова рута со нови дуќани,
-              подреди редослед и зачувај.
+              Постојана рута за стално: избери дуќани, подреди редослед и
+              зачувај за наредните недели.
             </div>
           </button>
         </div>
@@ -1141,11 +1200,11 @@ useEffect(() => {
         <div className="bg-white rounded-2xl border border-slate-200 px-4 py-3 flex flex-wrap items-center justify-between gap-2 shadow-sm">
           <div>
             <h2 className="text-base font-extrabold text-slate-900">
-              Креирај рута — Избор на критериуми
+              Креирај рута (за стално) — Избор на критериуми
             </h2>
             <p className="text-xs text-slate-500">
-              Избери комерцијалист и/или ден за постоечки дуќани, или креирај
-              нова рута со нови дуќани.
+              Овде ја уредуваш постојаната рута што останува за стално, или
+              креирај нова рута со нови дуќани.
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -1236,7 +1295,7 @@ useEffect(() => {
         <div className="bg-white rounded-2xl border border-slate-200 px-4 py-3 flex flex-wrap items-center justify-between gap-2 shadow-sm">
           <div>
             <h2 className="text-base font-extrabold text-slate-900">
-              Креирај нова рута (рачно внесување дуќани)
+              Креирај нова постојана рута (рачно внесување дуќани)
             </h2>
             <p className="text-xs text-slate-500">
               Внеси име на дуќан (задолжително), а шифра, телефон, локација и
@@ -1391,7 +1450,7 @@ useEffect(() => {
               className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold inline-flex items-center gap-1.5"
             >
               <CheckCircle2 className="w-4 h-4" />
-              Зачувај и активирај рута ({manualDraftStoreIds.length})
+              Зачувај за стално и активирај ({manualDraftStoreIds.length})
             </button>
           </div>
         </form>
@@ -1455,10 +1514,10 @@ useEffect(() => {
         <div className="bg-white rounded-2xl border border-slate-200 px-4 py-3 flex flex-wrap items-center justify-between gap-2 shadow-sm">
           <div>
             <h2 className="text-base font-extrabold text-slate-900">
-              Уредување на рута ({createComm || 'Сите'} • {createDay || 'Сите'})
+              Постојана рута ({createComm || 'Сите'} • {createDay || 'Сите'})
             </h2>
             <p className="text-xs text-slate-500">
-              Селектирани за рута: <b>{createSelectedIds.length}</b> •
+              Селектирани за стално: <b>{createSelectedIds.length}</b> •
               Неселектирани: <b>{unselectedIds.length}</b>
             </p>
           </div>
@@ -1521,7 +1580,7 @@ useEffect(() => {
               className="px-3.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-900 text-white text-xs font-extrabold inline-flex items-center gap-1.5"
             >
               <Save className="w-3.5 h-3.5" />
-              Зачувај рута
+              Зачувај рута (за стално)
             </button>
             <button
               type="button"
@@ -1529,7 +1588,7 @@ useEffect(() => {
               className="px-4 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold inline-flex items-center gap-1.5"
             >
               <CheckCircle2 className="w-4 h-4" />
-              Зачувај и активирај рута
+              Зачувај за стално и активирај
             </button>
           </div>
         </div>
@@ -1557,8 +1616,8 @@ useEffect(() => {
         <div className="bg-white rounded-2xl border border-slate-200 p-3 space-y-2 shadow-sm">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="text-xs font-extrabold text-emerald-800 uppercase tracking-wide">
-              Селектирани за рута ({createSelectedIds.length}) — смени реден број
-              (1..{createSelectedIds.length})
+              Селектирани за постојана рута ({createSelectedIds.length}) — смени
+              реден број (1..{createSelectedIds.length})
             </div>
             <div className="flex items-center gap-1.5">
               <button
@@ -1714,7 +1773,12 @@ useEffect(() => {
             Рута ({commKey})
           </h2>
           <p className="text-xs text-slate-500">
-            Датум: {todayKey} • Вкупно во рута: {activeStoreIds.length}
+            Датум: {todayKey} • Вкупно во рута: {activeStoreIds.length} •{' '}
+            <span className="font-semibold text-blue-700">
+              {hasDailyOverrideToday
+                ? 'Активна дневна измена (само за денес)'
+                : 'Базна / постојана рута'}
+            </span>
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -1814,252 +1878,102 @@ useEffect(() => {
               className="px-3.5 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-900 border border-indigo-200 text-xs font-extrabold inline-flex items-center gap-1.5"
             >
               <Sparkles className="w-4 h-4" />
-              Предложи рута
+              Предложи рута (за денес)
             </button>
+
+            {hasDailyOverrideToday && (
+              <button
+                type="button"
+                onClick={handleResetDailyOverrideToPermanent}
+                className="px-3 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-950 border border-amber-200 text-xs font-extrabold inline-flex items-center gap-1.5"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                Врати постојана рута
+              </button>
+            )}
           </div>
         </div>
       </div>
 
-      {activeStoreIds.length === 0 ? (
-        <div className="bg-white rounded-2xl border border-slate-200 p-6 text-center space-y-1.5 shadow-sm">
-          <div className="text-sm font-bold text-slate-700">
-            Нема дуќани за избраниот комерцијалист / ден.
-          </div>
-          <div className="text-xs text-slate-500">
-            Одбери друг комерцијалист или ден погоре, или кликни „Креирај
-            рута“ за да составиш рута.
-          </div>
-        </div>
-      ) : (
-        <div className="space-y-1">
-          {activeStoreIds.map((storeId, idx) => {
-            const st: any = storeById.get(storeId);
-            if (!st) return null;
+      <div className="space-y-1.5">
+        {activeStoreIds.map((id, idx) => {
+          const st: any = storeById.get(id);
+          if (!st) return null;
+          const noteVal = getNoteValue(id);
+          const posVal =
+            activePosDrafts[idx] !== undefined
+              ? activePosDrafts[idx]
+              : String(idx + 1);
+          const singleMapsUrl = buildSingleStopMapsUrl(id, storeById);
 
-            const hasCoords = Boolean(parseLatLng(st));
-            const hasLocation =
-              hasCoords || Boolean(String(st.location || '').trim());
-            const singleNavUrl = buildSingleStopMapsUrl(storeId, storeById);
-            const noteText = getNoteValue(String(st.id));
-            const visitInfo = visitStatusMap[String(st.id)] || {
-              status: 'pending' as const,
-            };
-            const posDraftVal =
-              activePosDrafts[idx] !== undefined
-                ? activePosDrafts[idx]
-                : String(idx + 1);
-
-            return (
-              <div
-                key={`${storeId}-${idx}`}
-                className="bg-white rounded-xl border border-slate-200 px-2 py-1 space-y-1 shadow-sm"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-start gap-1.5 min-w-0 flex-1">
-                    <input
-                      type="text"
-                      inputMode="numeric"
-                      aria-label={`Реден број во рута за ${st.name || 'дуќан'}`}
-                      value={posDraftVal}
-                      onChange={(e) =>
-                        applyActivePositionChange(idx, e.target.value)
-                      }
-                      className="w-7 text-center rounded-md border border-blue-300 bg-blue-50/60 px-0.5 py-0.5 text-[10px] font-extrabold text-blue-900 focus:outline-none focus:ring-1 focus:ring-blue-500 shrink-0 mt-0.5"
-                    />
-                    <div className="min-w-0 flex-1">
-                      <div className="text-[12px] leading-[1.2] font-extrabold text-slate-900 line-clamp-2 break-words">
-                        {st.name || 'Дуќан'}
-                      </div>
-                      <div className="flex flex-wrap items-center gap-1 mt-0.5">
-                        {String(st.code || '').trim() && (
-                          <span className="text-[9px] font-bold px-1 py-0.2 rounded bg-slate-100 text-slate-600 leading-tight">
-                            {String(st.code).trim()}
-                          </span>
-                        )}
-                        {visitInfo.status === 'completed' && (
-                          <span className="text-[9px] font-extrabold px-1 py-0.2 rounded bg-emerald-100 text-emerald-800 leading-tight">
-                            ✓
-                          </span>
-                        )}
-                        {visitInfo.status === 'delayed' && (
-                          <span className="text-[9px] font-extrabold px-1 py-0.2 rounded bg-rose-100 text-rose-800 leading-tight">
-                            -{visitInfo.reason ? ` (${visitInfo.reason})` : ''}
-                          </span>
-                        )}
-                      </div>
+          return (
+            <div
+              key={`${id}-${idx}`}
+              className="bg-white rounded-xl border border-slate-200 px-3 py-2 flex items-center justify-between gap-2 shadow-sm"
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  aria-label={`Реден број за денес ${st.name || 'дуќан'}`}
+                  value={posVal}
+                  onChange={(e) => applyActivePositionChange(idx, e.target.value)}
+                  className="w-10 text-center rounded-lg border border-blue-300 bg-blue-50/40 px-1 py-0.5 text-xs font-extrabold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500 shrink-0"
+                />
+                <div className="min-w-0">
+                  <div className="text-xs font-extrabold text-slate-900 truncate">
+                    [{st.code || 'Без шифра'}] {st.name || 'Дуќан'}
+                  </div>
+                  {(st.address || st.city || st.location) && (
+                    <div className="text-[11px] text-slate-500 truncate">
+                      {st.address || st.city || st.location}
                     </div>
-                  </div>
-
-                  {/* 2x2 десно: горе навигација + !, доле ✓ + - */}
-                  <div className="grid grid-cols-2 gap-1 shrink-0">
-                    {singleNavUrl ? (
-                      <button
-                        type="button"
-                        onClick={() => launchExternalUrl(singleNavUrl)}
-                        aria-label="Навигација"
-                        className="w-7 h-7 rounded-md bg-blue-600 hover:bg-blue-700 text-white inline-flex items-center justify-center"
-                      >
-                        <Navigation className="w-3.5 h-3.5" />
-                      </button>
-                    ) : (
-                      <span
-                        aria-label="Нема локација"
-                        className="w-7 h-7 rounded-md bg-slate-100 text-slate-400 inline-flex items-center justify-center"
-                      >
-                        <Navigation className="w-3.5 h-3.5" />
-                      </span>
-                    )}
-
-                    <button
-                      type="button"
-                      onClick={() => openNoteModalForStore(String(st.id))}
-                      aria-label="Забелешка и телефон"
-                      className="w-7 h-7 rounded-md bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 inline-flex items-center justify-center text-xs font-black"
-                    >
-                      !
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setVisitStatusMap((prev) => ({
-                          ...prev,
-                          [String(st.id)]: { status: 'completed' },
-                        }))
-                      }
-                      aria-label="Завршено"
-                      className={`w-7 h-7 rounded-md border inline-flex items-center justify-center ${
-                        visitInfo.status === 'completed'
-                          ? 'bg-emerald-600 text-white border-emerald-600'
-                          : 'bg-emerald-50 text-emerald-700 border-emerald-300 hover:bg-emerald-100'
-                      }`}
-                    >
-                      <Check className="w-3.5 h-3.5" />
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setVisitStatusMap((prev) => ({
-                          ...prev,
-                          [String(st.id)]: {
-                            status: 'delayed',
-                            reason:
-                              prev[String(st.id)]?.reason || DELAY_REASONS[0],
-                            note: prev[String(st.id)]?.note || '',
-                          },
-                        }))
-                      }
-                      aria-label="Одложено"
-                      className={`w-7 h-7 rounded-md border inline-flex items-center justify-center ${
-                        visitInfo.status === 'delayed'
-                          ? 'bg-rose-600 text-white border-rose-600'
-                          : 'bg-rose-50 text-rose-700 border-rose-300 hover:bg-rose-100'
-                      }`}
-                    >
-                      <Minus className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
+                  )}
+                  {noteVal && (
+                    <div className="text-[11px] font-semibold text-blue-700 truncate mt-0.5">
+                      Забелешка: {noteVal}
+                    </div>
+                  )}
+                  {renderStoreMissingInfoAlert(st)}
                 </div>
+              </div>
 
-                {renderStoreMissingInfoAlert(st)}
-
-                {noteText && (
-                  <div className="rounded bg-amber-50 border border-amber-200 px-1.5 py-0.5 text-[10px] text-amber-950 truncate">
-                    <span className="font-bold">Забелешка: </span>
-                    {noteText}
-                  </div>
-                )}
-
-                {(!hasLocation || !String(st?.code || '').trim()) && (
-                  <div className="flex flex-wrap items-center gap-1">
-                    {!hasLocation && (
-                      <button
-                        type="button"
-                        disabled={gpsLoadingStoreId === st.id}
-                        onClick={() => handleCaptureCurrentGps(st)}
-                        className="px-2 py-0.5 rounded bg-amber-100 hover:bg-amber-200 text-amber-950 text-[10px] font-extrabold inline-flex items-center gap-1"
-                      >
-                        <Crosshair className="w-3 h-3" />
-                        {gpsLoadingStoreId === st.id
-                          ? 'Се презема...'
-                          : 'Додади локација'}
-                      </button>
-                    )}
-
-                    {!String(st?.code || '').trim() && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setEditingCodeStoreId(st.id);
-                          setCodeInputDraft('');
-                        }}
-                        className="px-2 py-0.5 rounded bg-slate-100 hover:bg-slate-200 text-slate-800 text-[10px] font-bold"
-                      >
-                        Додади шифра
-                      </button>
-                    )}
-                  </div>
-                )}
-
-                {editingCodeStoreId === st.id && (
-                  <div className="pt-1 border-t border-slate-100 flex flex-wrap items-center gap-1.5">
-                    <input
-                      type="text"
-                      value={codeInputDraft}
-                      onChange={(e) => setCodeInputDraft(e.target.value)}
-                      placeholder="Внеси шифра на дуќанот..."
-                      className="flex-1 min-w-[160px] rounded-lg border border-slate-300 px-2.5 py-1 text-xs bg-white"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => handleSaveCode(st)}
-                      className="px-2.5 py-1 rounded-lg bg-blue-600 text-white text-xs font-bold"
-                    >
-                      Зачувај шифра
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEditingCodeStoreId(null);
-                        setCodeInputDraft('');
-                      }}
-                      className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 text-xs font-bold"
-                    >
-                      Откажи
-                    </button>
-                  </div>
-                )}
-
-                {visitInfo.status === 'delayed' && (
-                  <div className="pt-0.5">
-                    <select
-                      value={visitInfo.reason || DELAY_REASONS[0]}
-                      onChange={(e) =>
-                        setVisitStatusMap((prev) => ({
-                          ...prev,
-                          [String(st.id)]: {
-                            ...prev[String(st.id)],
-                            status: 'delayed',
-                            reason: e.target.value as DelayReasonType,
-                          },
-                        }))
-                      }
-                      className="w-full rounded-lg border border-rose-300 bg-rose-50 px-2 py-1 text-xs font-semibold text-rose-900"
-                    >
-                      {DELAY_REASONS.map((r) => (
-                        <option key={r} value={r}>
-                          {r}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  disabled={gpsLoadingStoreId === st.id}
+                  onClick={() => handleCaptureCurrentGps(st)}
+                  className="p-2 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200"
+                  title="Запиши моментална GPS локација"
+                >
+                  <Crosshair className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNoteModalStoreId(id);
+                    setNoteModalText(noteVal);
+                    setNoteModalPhone(String(st?.phone || st?.tel || '').trim());
+                  }}
+                  className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 text-[11px] font-bold"
+                >
+                  Белешка / Тел
+                </button>
+                {singleMapsUrl && (
+                  <button
+                    type="button"
+                    onClick={() => launchExternalUrl(singleMapsUrl)}
+                    className="px-2.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-bold"
+                  >
+                    Мапа
+                  </button>
                 )}
               </div>
-            );
-          })}
-        </div>
-      )}
+            </div>
+          );
+        })}
+      </div>
+
       {renderNoteModal()}
       {renderFullRouteMapModal()}
     </div>
