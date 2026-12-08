@@ -16,6 +16,25 @@ declare global {
   }
 }
 
+const RESOLVED_CACHE_KEY = 'comm_resolved_short_urls_v1';
+
+function loadResolvedCache(): Record<string, { lat: number; lng: number }> {
+  try {
+    const raw = localStorage.getItem(RESOLVED_CACHE_KEY);
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveResolvedCache(cache: Record<string, { lat: number; lng: number }>) {
+  try {
+    localStorage.setItem(RESOLVED_CACHE_KEY, JSON.stringify(cache));
+  } catch {
+    // ignore
+  }
+}
+
 function injectCss(id: string, href: string) {
   if (document.getElementById(id)) return;
   const link = document.createElement('link');
@@ -84,18 +103,72 @@ export default function CelaRutaMapaModal({
   const [mapStatus, setMapStatus] = useState<'loading' | 'ready' | 'error'>(
     'loading'
   );
+  const [resolvedMap, setResolvedMap] = useState<
+    Record<string, { lat: number; lng: number }>
+  >(loadResolvedCache);
+  const [isResolvingLinks, setIsResolvingLinks] = useState<boolean>(false);
 
   const isOpen = Array.isArray(storeIds);
   const safeIds = isOpen ? storeIds : [];
 
+  useEffect(() => {
+    if (!isOpen) return;
+
+    const unresolvedUrls = new Set<string>();
+    safeIds.forEach((id) => {
+      const st: any = storeById.get(String(id));
+      if (!st) return;
+      if (parseLatLng(st)) return;
+      const loc = String(st?.location || '').trim();
+      if (loc.startsWith('http') && !resolvedMap[loc]) {
+        unresolvedUrls.add(loc);
+      }
+    });
+
+    if (unresolvedUrls.size === 0) return;
+
+    let cancelled = false;
+    setIsResolvingLinks(true);
+
+    fetch('/api/resolve-maps', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ urls: Array.from(unresolvedUrls) }),
+    })
+      .then((r) => (r.ok ? r.json() : { results: {} }))
+      .then((data) => {
+        if (cancelled) return;
+        const incoming = data?.results || {};
+        if (Object.keys(incoming).length > 0) {
+          setResolvedMap((prev) => {
+            const merged = { ...prev, ...incoming };
+            saveResolvedCache(merged);
+            return merged;
+          });
+        }
+      })
+      .catch(() => {
+        // ignore
+      })
+      .finally(() => {
+        if (!cancelled) setIsResolvingLinks(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, safeIds.join(',')]);
+
   const items = safeIds.map((id, idx) => {
     const st: any = storeById.get(String(id));
+    const loc = String(st?.location || '').trim();
+    const coords = parseLatLng(st) || (loc ? resolvedMap[loc] || null : null);
     return {
       index: idx + 1,
       id: String(id),
       code: st?.code || '—',
       name: st?.name || 'Дуќан',
-      coords: parseLatLng(st),
+      coords,
     };
   });
 
@@ -193,7 +266,7 @@ export default function CelaRutaMapaModal({
         leafletMapRef.current = null;
       }
     };
-  }, [isOpen, safeIds.join(',')]);
+  }, [isOpen, safeIds.join(','), validPoints.length]);
 
   if (!isOpen) return null;
 
@@ -213,15 +286,17 @@ export default function CelaRutaMapaModal({
             </div>
             <div className="text-xs text-slate-600">
               Прикажани на мапа: <b>{validPoints.length}</b> / {safeIds.length}
+              {isResolvingLinks && (
+                <span className="ml-2 text-blue-600 font-bold">
+                  (се вчитуваат скратените линкови...)
+                </span>
+              )}
               {totalKm > 0 && (
                 <span>
                   {' '}
                   • Вкупна идеална линија: <b>{totalKm.toFixed(1)} km</b>
                 </span>
               )}
-              <span className="ml-2 text-[11px] text-slate-500">
-                (Зелен = #1 старт, Црвен = крај)
-              </span>
             </div>
           </div>
           <button
@@ -239,12 +314,6 @@ export default function CelaRutaMapaModal({
             <div className="absolute inset-0 flex items-center justify-center gap-1.5 text-xs font-bold text-slate-700 bg-slate-100/90">
               <MapPin className="w-4 h-4 text-blue-600 animate-bounce" />
               <span>Се вчитува мапата со сите точки...</span>
-            </div>
-          )}
-          {mapStatus === 'error' && (
-            <div className="absolute inset-0 flex items-center justify-center text-xs font-bold text-rose-700 bg-rose-50/95 p-4 text-center">
-              Мапата не можеше да се вчита. Провери интернет конекција и отвори
-              повторно.
             </div>
           )}
         </div>
@@ -265,7 +334,7 @@ export default function CelaRutaMapaModal({
                 {pt.name}
                 {!pt.coords && (
                   <span className="text-rose-600 text-[10px] font-bold ml-1.5">
-                    (нема локација)
+                    {isResolvingLinks ? '(се чита...)' : '(нема локација)'}
                   </span>
                 )}
                 {legDistances[idx] !== null && (
