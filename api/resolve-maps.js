@@ -1,352 +1,77 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { X, MapPin } from 'lucide-react';
-import type { StoreRecord } from '../types/store';
-import { parseLatLng } from '../predlog-ruta/predlogRuta';
-import { calcDistanceKm } from './commRouteStorage';
+export default async function handler(req, res) {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
 
-interface CelaRutaMapaModalProps {
-  storeIds: string[] | null;
-  storeById: Map<string, StoreRecord>;
-  onClose: () => void;
-}
-
-declare global {
-  interface Window {
-    L?: any;
+  if (req.method === 'OPTIONS') {
+    return res.status(200).end();
   }
-}
 
-const RESOLVED_CACHE_KEY = 'comm_resolved_short_urls_v1';
-
-function loadResolvedCache(): Record<string, { lat: number; lng: number }> {
-  try {
-    const raw = localStorage.getItem(RESOLVED_CACHE_KEY);
-    return raw ? JSON.parse(raw) : {};
-  } catch {
-    return {};
+  const urls = Array.isArray(req.body?.urls) ? req.body.urls.slice(0, 60) : [];
+  if (!urls.length) {
+    return res.status(200).json({ results: {} });
   }
-}
 
-function saveResolvedCache(cache: Record<string, { lat: number; lng: number }>) {
-  try {
-    localStorage.setItem(RESOLVED_CACHE_KEY, JSON.stringify(cache));
-  } catch {
-    // ignore
-  }
-}
+  const extractCoords = (text) => {
+    if (!text) return null;
+    const at = text.match(/@(-?\d{1,2}\.\d+),(-?\d{1,3}\.\d+)/);
+    if (at) return { lat: Number(at[1]), lng: Number(at[2]) };
 
-function injectCss(id: string, href: string) {
-  if (document.getElementById(id)) return;
-  const link = document.createElement('link');
-  link.id = id;
-  link.rel = 'stylesheet';
-  link.href = href;
-  document.head.appendChild(link);
-}
+    const d34 = text.match(/!3d(-?\d{1,2}\.\d+)!4d(-?\d{1,3}\.\d+)/);
+    if (d34) return { lat: Number(d34[1]), lng: Number(d34[2]) };
 
-function injectScript(id: string, src: string): Promise<any> {
-  return new Promise((resolve, reject) => {
-    if (window.L) {
-      resolve(window.L);
-      return;
-    }
-    const existing = document.getElementById(id) as HTMLScriptElement | null;
-    if (existing) {
-      existing.addEventListener('load', () =>
-        window.L ? resolve(window.L) : reject()
-      );
-      existing.addEventListener('error', reject);
-      return;
-    }
-    const script = document.createElement('script');
-    script.id = id;
-    script.src = src;
-    script.async = true;
-    script.onload = () => (window.L ? resolve(window.L) : reject());
-    script.onerror = reject;
-    document.body.appendChild(script);
-  });
-}
+    const q = text.match(/[?&](?:q|query|ll|destination)=(-?\d{1,2}\.\d+)(?:%2C|,)(-?\d{1,3}\.\d+)/i);
+    if (q) return { lat: Number(q[1]), lng: Number(q[2]) };
 
-async function ensureLeaflet(): Promise<any> {
-  if (typeof window !== 'undefined' && window.L) return window.L;
-
-  injectCss(
-    'leaflet-css-primary',
-    'https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css'
-  );
-
-  try {
-    return await injectScript(
-      'leaflet-js-primary',
-      'https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js'
-    );
-  } catch {
-    injectCss(
-      'leaflet-css-fallback',
-      'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css'
-    );
-    return await injectScript(
-      'leaflet-js-fallback',
-      'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js'
-    );
-  }
-}
-
-export default function CelaRutaMapaModal({
-  storeIds,
-  storeById,
-  onClose,
-}: CelaRutaMapaModalProps) {
-  const mapRef = useRef<HTMLDivElement | null>(null);
-  const leafletMapRef = useRef<any>(null);
-  const [mapStatus, setMapStatus] = useState<'loading' | 'ready' | 'error'>(
-    'loading'
-  );
-  const [resolvedMap, setResolvedMap] = useState<
-    Record<string, { lat: number; lng: number }>
-  >(loadResolvedCache);
-  const [isResolvingLinks, setIsResolvingLinks] = useState<boolean>(false);
-
-  const isOpen = Array.isArray(storeIds);
-  const safeIds = isOpen ? storeIds : [];
-
-  useEffect(() => {
-    if (!isOpen) return;
-
-    const unresolvedUrls = new Set<string>();
-    safeIds.forEach((id) => {
-      const st: any = storeById.get(String(id));
-      if (!st) return;
-      if (parseLatLng(st)) return;
-      const loc = String(st?.location || '').trim();
-      if (loc.startsWith('http') && !resolvedMap[loc]) {
-        unresolvedUrls.add(loc);
+    const pair = text.match(/(-?\d{1,2}\.\d{4,})\s*,\s*(-?\d{1,3}\.\d{4,})/);
+    if (pair) {
+      const lat = Number(pair[1]);
+      const lng = Number(pair[2]);
+      if (Math.abs(lat) <= 90 && Math.abs(lng) <= 180) {
+        return { lat, lng };
       }
-    });
+    }
+    return null;
+  };
 
-    if (unresolvedUrls.size === 0) return;
+  const results = {};
 
-    let cancelled = false;
-    setIsResolvingLinks(true);
+  await Promise.all(
+    urls.map(async (rawUrl) => {
+      const url = String(rawUrl || '').trim();
+      if (!url.startsWith('http')) return;
 
-    fetch('/api/resolve-maps', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ urls: Array.from(unresolvedUrls) }),
-    })
-      .then((r) => (r.ok ? r.json() : { results: {} }))
-      .then((data) => {
-        if (cancelled) return;
-        const incoming = data?.results || {};
-        if (Object.keys(incoming).length > 0) {
-          setResolvedMap((prev) => {
-            const merged = { ...prev, ...incoming };
-            saveResolvedCache(merged);
-            return merged;
-          });
-        }
-      })
-      .catch(() => {
-        // ignore
-      })
-      .finally(() => {
-        if (!cancelled) setIsResolvingLinks(false);
-      });
+      const direct = extractCoords(url);
+      if (direct) {
+        results[url] = direct;
+        return;
+      }
 
-    return () => {
-      cancelled = true;
-    };
-  }, [isOpen, safeIds.join(',')]);
-
-  const items = safeIds.map((id, idx) => {
-    const st: any = storeById.get(String(id));
-    const loc = String(st?.location || '').trim();
-    const coords = parseLatLng(st) || (loc ? resolvedMap[loc] || null : null);
-    return {
-      index: idx + 1,
-      id: String(id),
-      code: st?.code || '—',
-      name: st?.name || 'Дуќан',
-      coords,
-    };
-  });
-
-  const validPoints = items.filter((p) => p.coords !== null);
-
-  let totalKm = 0;
-  const legDistances = items.map((_, i) => {
-    if (i === 0 || !items[i - 1].coords || !items[i].coords) return null;
-    const d = calcDistanceKm(items[i - 1].coords!, items[i].coords!);
-    totalKm += d;
-    return d;
-  });
-
-  useEffect(() => {
-    if (!isOpen) return;
-
-    setMapStatus('loading');
-    let cancelled = false;
-
-    const timer = setTimeout(() => {
-      if (cancelled || !mapRef.current) return;
-
-      ensureLeaflet()
-        .then((L) => {
-          if (cancelled || !mapRef.current || !L) return;
-
-          if (leafletMapRef.current) {
-            leafletMapRef.current.remove();
-            leafletMapRef.current = null;
-          }
-
-          const map = L.map(mapRef.current, {
-            zoomControl: true,
-          }).setView([41.9981, 21.4254], 10);
-
-          L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-            attribution: '&copy; OpenStreetMap',
-            maxZoom: 19,
-          }).addTo(map);
-
-          const latLngs: Array<[number, number]> = [];
-
-          validPoints.forEach((pt) => {
-            const lat = pt.coords!.lat;
-            const lng = pt.coords!.lng;
-            latLngs.push([lat, lng]);
-
-            const isFirst = pt.index === 1;
-            const isLast = pt.index === items.length;
-            const bg = isFirst ? '#16a34a' : isLast ? '#dc2626' : '#2563eb';
-
-            const icon = L.divIcon({
-              className: 'ruta-num-pin',
-              html: `<div style="background:${bg};color:#fff;border:2px solid #fff;border-radius:9999px;width:26px;height:26px;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:11px;box-shadow:0 2px 6px rgba(0,0,0,0.35);">${pt.index}</div>`,
-              iconSize: [26, 26],
-              iconAnchor: [13, 13],
-            });
-
-            L.marker([lat, lng], { icon })
-              .addTo(map)
-              .bindPopup(`<b>#${pt.index} [${pt.code}]</b><br/>${pt.name}`);
-          });
-
-          if (latLngs.length > 1) {
-            L.polyline(latLngs, {
-              color: '#2563eb',
-              weight: 3.5,
-              opacity: 0.85,
-            }).addTo(map);
-          }
-
-          if (latLngs.length === 1) {
-            map.setView(latLngs[0], 15);
-          } else if (latLngs.length > 1) {
-            map.fitBounds(latLngs, { padding: [32, 32] });
-          }
-
-          leafletMapRef.current = map;
-          setMapStatus('ready');
-
-          setTimeout(() => {
-            leafletMapRef.current?.invalidateSize?.();
-          }, 150);
-        })
-        .catch(() => {
-          if (!cancelled) setMapStatus('error');
+      try {
+        const resp = await fetch(url, {
+          method: 'GET',
+          redirect: 'follow',
+          headers: {
+            'User-Agent':
+              'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+          },
         });
-    }, 80);
-
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-      if (leafletMapRef.current) {
-        leafletMapRef.current.remove();
-        leafletMapRef.current = null;
+        const finalUrl = resp.url || '';
+        const fromFinal = extractCoords(finalUrl);
+        if (fromFinal) {
+          results[url] = fromFinal;
+          return;
+        }
+        const html = await resp.text();
+        const fromHtml = extractCoords(html);
+        if (fromHtml) {
+          results[url] = fromHtml;
+        }
+      } catch {
+        // Игнорирај поединечен неуспешен линк
       }
-    };
-  }, [isOpen, safeIds.join(','), validPoints.length]);
-
-  if (!isOpen) return null;
-
-  return (
-    <div
-      className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-2 md:p-4"
-      onClick={onClose}
-    >
-      <div
-        className="bg-white rounded-2xl border border-slate-200 max-w-4xl w-full p-3.5 space-y-2.5 shadow-2xl max-h-[94vh] overflow-y-auto"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-start justify-between gap-2">
-          <div>
-            <div className="text-base font-extrabold text-slate-900">
-              Цела рута на мапа ({safeIds.length} дуќани)
-            </div>
-            <div className="text-xs text-slate-600">
-              Прикажани на мапа: <b>{validPoints.length}</b> / {safeIds.length}
-              {isResolvingLinks && (
-                <span className="ml-2 text-blue-600 font-bold">
-                  (се вчитуваат скратените линкови...)
-                </span>
-              )}
-              {totalKm > 0 && (
-                <span>
-                  {' '}
-                  • Вкупна идеална линија: <b>{totalKm.toFixed(1)} km</b>
-                </span>
-              )}
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 shrink-0"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-
-        <div className="relative w-full h-80 md:h-[430px] rounded-xl border border-slate-300 bg-slate-100 overflow-hidden">
-          <div ref={mapRef} className="w-full h-full" />
-          {mapStatus === 'loading' && (
-            <div className="absolute inset-0 flex items-center justify-center gap-1.5 text-xs font-bold text-slate-700 bg-slate-100/90">
-              <MapPin className="w-4 h-4 text-blue-600 animate-bounce" />
-              <span>Се вчитува мапата со сите точки...</span>
-            </div>
-          )}
-        </div>
-
-        <div className="border border-slate-200 rounded-xl divide-y divide-slate-100 max-h-48 overflow-y-auto">
-          {items.map((pt, idx) => (
-            <div
-              key={`${pt.id}-${pt.index}`}
-              className="px-3 py-1.5 flex items-center justify-between gap-2"
-            >
-              <div className="text-xs font-extrabold text-slate-900 truncate">
-                <span className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-blue-600 text-white text-[10px] mr-1.5">
-                  {pt.index}
-                </span>
-                <span className="text-[10px] font-semibold text-slate-500">
-                  [{pt.code}]
-                </span>{' '}
-                {pt.name}
-                {!pt.coords && (
-                  <span className="text-rose-600 text-[10px] font-bold ml-1.5">
-                    {isResolvingLinks ? '(се чита...)' : '(нема локација)'}
-                  </span>
-                )}
-                {legDistances[idx] !== null && (
-                  <span className="text-blue-700 font-bold ml-1.5">
-                    (+{legDistances[idx]!.toFixed(1)} km)
-                  </span>
-                )}
-              </div>
-            </div>
-          ))}
-        </div>
-      </div>
-    </div>
+    })
   );
+
+  return res.status(200).json({ results });
 }
