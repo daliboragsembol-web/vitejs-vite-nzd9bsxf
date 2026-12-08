@@ -16,7 +16,7 @@ const ACTIVITY_LOGS_STORAGE_KEY = 'ag_sembol_activity_logs_v1';
 
 const CLOUD_BIN_URL = 'https://api.jsonbin.io/v3/b/6b15ee8575de94618d47ee94';
 const CLOUD_API_KEY =
-  '$2a$10$jlIK9yZdawY4WDSQfrCNuObjTS1KFq5zmNz.sZnVCjL.ZZLs97v2i';
+  '$2a$10$.0LxgnbjkqGLLKbEkbk0GONAeIo2NnTg/bQK.f8FwKe8ZFtTr4r/m';
 
 export type UserRole = 'driver' | 'commercialist' | 'warehouse';
 
@@ -177,7 +177,7 @@ async function fetchFromCloud(): Promise<RemotePayload | null> {
     'Content-Type': 'application/json',
   };
   if (CLOUD_API_KEY) {
-    headers['X-Access-Key'] = CLOUD_API_KEY;
+    headers['X-Master-Key'] = CLOUD_API_KEY;
   }
 
   const res = await fetch(CLOUD_BIN_URL, {
@@ -213,7 +213,7 @@ async function saveToCloud(payload: RemotePayload): Promise<void> {
     'Content-Type': 'application/json',
   };
   if (CLOUD_API_KEY) {
-    headers['X-Access-Key'] = CLOUD_API_KEY;
+    headers['X-Master-Key'] = CLOUD_API_KEY;
   }
 
   const res = await fetch(CLOUD_BIN_URL, {
