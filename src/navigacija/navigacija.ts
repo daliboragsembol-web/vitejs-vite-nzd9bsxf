@@ -5,7 +5,19 @@ import {
 } from '../predlog-ruta/predlogRuta';
 
 export const ROUTE_CHUNK_SIZE = 9;
-export const RESOLVED_CACHE_KEY = 'comm_resolved_short_urls_v1';
+export const RESOLVED_CACHE_KEY = 'comm_resolved_short_urls_v2';
+
+function isInRegion(coords: { lat: number; lng: number } | null): boolean {
+  if (!coords) return false;
+  return (
+    Number.isFinite(coords.lat) &&
+    Number.isFinite(coords.lng) &&
+    coords.lat >= 40.0 &&
+    coords.lat <= 43.5 &&
+    coords.lng >= 19.5 &&
+    coords.lng <= 24.0
+  );
+}
 
 export function loadShortUrlCache(): Record<
   string,
@@ -14,7 +26,15 @@ export function loadShortUrlCache(): Record<
   if (typeof localStorage === 'undefined') return {};
   try {
     const raw = localStorage.getItem(RESOLVED_CACHE_KEY);
-    return raw ? JSON.parse(raw) : {};
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    const clean: Record<string, { lat: number; lng: number }> = {};
+    Object.keys(parsed || {}).forEach((k) => {
+      if (isInRegion(parsed[k])) {
+        clean[k] = parsed[k];
+      }
+    });
+    return clean;
   } catch {
     return {};
   }
@@ -38,16 +58,7 @@ export function getCachedShortUrlCoords(
   if (!loc) return null;
   const cache = loadShortUrlCache();
   const hit = cache?.[loc];
-  if (
-    hit &&
-    typeof hit.lat === 'number' &&
-    typeof hit.lng === 'number' &&
-    Number.isFinite(hit.lat) &&
-    Number.isFinite(hit.lng)
-  ) {
-    return { lat: hit.lat, lng: hit.lng };
-  }
-  return null;
+  return isInRegion(hit) ? hit : null;
 }
 
 export async function resolveMissingShortUrls(
@@ -59,7 +70,9 @@ export async function resolveMissingShortUrls(
 
   storeIds.forEach((id) => {
     const st: any = storeById.get(String(id));
-    if (!st || parseLatLng(st)) return;
+    if (!st) return;
+    const direct = parseLatLng(st);
+    if (direct && isInRegion(direct)) return;
     const loc = String(st.location || '').trim();
     if (loc.startsWith('http') && !cache[loc]) {
       toResolve.add(loc);
@@ -77,8 +90,14 @@ export async function resolveMissingShortUrls(
     if (!resp.ok) return;
     const data = await resp.json();
     const incoming = data?.results || {};
-    if (Object.keys(incoming).length > 0) {
-      saveShortUrlCache({ ...cache, ...incoming });
+    const validIncoming: Record<string, { lat: number; lng: number }> = {};
+    Object.keys(incoming).forEach((k) => {
+      if (isInRegion(incoming[k])) {
+        validIncoming[k] = incoming[k];
+      }
+    });
+    if (Object.keys(validIncoming).length > 0) {
+      saveShortUrlCache({ ...cache, ...validIncoming });
     }
   } catch {
     // игнорирај
@@ -93,7 +112,7 @@ export function getStoreWaypointString(
   if (!st) return '';
 
   const coords = parseLatLng(st);
-  if (coords) {
+  if (coords && isInRegion(coords)) {
     return `${coords.lat},${coords.lng}`;
   }
 
@@ -129,7 +148,7 @@ export function buildSingleStopMapsUrl(
 ): string {
   const st: any = storeById.get(String(storeId));
   const coords = st ? parseLatLng(st) : null;
-  if (coords) {
+  if (coords && isInRegion(coords)) {
     return `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(
       `${coords.lat},${coords.lng}`
     )}&travelmode=driving`;
