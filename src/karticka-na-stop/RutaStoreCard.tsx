@@ -141,17 +141,14 @@ export default function RutaStoreCard({
       {optionsOpen && (
         <div className="pt-1 border-t border-slate-100 flex items-center justify-between gap-2 text-[11px] text-slate-600">
           <span>
-            Ред: <b>#{index + 1}</b>
+            Реден број: <b>#{index + 1}</b>
           </span>
           <button
             type="button"
-            onClick={() => {
-              setOptionsOpen(false);
-              onOpenNoteModal(store);
-            }}
+            onClick={() => setOptionsOpen(false)}
             className="px-2 py-0.5 rounded bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold"
           >
-            Забелешка / Локација
+            Затвори
           </button>
         </div>
       )}
