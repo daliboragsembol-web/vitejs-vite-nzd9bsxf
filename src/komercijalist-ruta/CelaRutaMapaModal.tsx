@@ -1,5 +1,5 @@
-import React, { useEffect, useRef } from 'react';
-import { X, ExternalLink } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { X, ExternalLink, MapPin } from 'lucide-react';
 import type { StoreRecord } from '../types/store';
 import { parseLatLng } from '../predlog-ruta/predlogRuta';
 import {
@@ -20,37 +20,43 @@ declare global {
   }
 }
 
-function ensureLeafletLoaded(): Promise<any> {
+function loadLeafletOnce(): Promise<any> {
   return new Promise((resolve, reject) => {
-    if (window.L) {
+    if (typeof window !== 'undefined' && window.L) {
       resolve(window.L);
       return;
     }
 
-    if (!document.getElementById('leaflet-css-cdn')) {
-      const link = document.createElement('link');
-      link.id = 'leaflet-css-cdn';
-      link.rel = 'stylesheet';
-      link.href = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css';
-      document.head.appendChild(link);
+    if (!document.getElementById('leaflet-css-link')) {
+      const css = document.createElement('link');
+      css.id = 'leaflet-css-link';
+      css.rel = 'stylesheet';
+      css.href = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css';
+      document.head.appendChild(css);
     }
 
-    const existingScript = document.getElementById(
-      'leaflet-js-cdn'
+    const existing = document.getElementById(
+      'leaflet-js-script'
     ) as HTMLScriptElement | null;
-    if (existingScript) {
-      existingScript.addEventListener('load', () => resolve(window.L));
-      existingScript.addEventListener('error', reject);
+    if (existing) {
+      if (window.L) {
+        resolve(window.L);
+        return;
+      }
+      existing.addEventListener('load', () =>
+        window.L ? resolve(window.L) : reject()
+      );
+      existing.addEventListener('error', reject);
       return;
     }
 
-    const script = document.createElement('script');
-    script.id = 'leaflet-js-cdn';
-    script.src = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';
-    script.async = true;
-    script.onload = () => resolve(window.L);
-    script.onerror = reject;
-    document.body.appendChild(script);
+    const js = document.createElement('script');
+    js.id = 'leaflet-js-script';
+    js.src = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';
+    js.async = true;
+    js.onload = () => (window.L ? resolve(window.L) : reject());
+    js.onerror = reject;
+    document.body.appendChild(js);
   });
 }
 
@@ -59,10 +65,14 @@ export default function CelaRutaMapaModal({
   storeById,
   onClose,
 }: CelaRutaMapaModalProps) {
-  const mapContainerRef = useRef<HTMLDivElement | null>(null);
-  const mapInstanceRef = useRef<any>(null);
+  const mapRef = useRef<HTMLDivElement | null>(null);
+  const leafletMapRef = useRef<any>(null);
+  const [mapReady, setMapReady] = useState<boolean>(false);
 
-  const items = (storeIds || []).map((id, idx) => {
+  const isOpen = Array.isArray(storeIds);
+  const safeIds = isOpen ? storeIds : [];
+
+  const items = safeIds.map((id, idx) => {
     const st: any = storeById.get(String(id));
     return {
       index: idx + 1,
@@ -85,89 +95,91 @@ export default function CelaRutaMapaModal({
   });
 
   useEffect(() => {
-    if (!storeIds || !mapContainerRef.current) return;
+    if (!isOpen) return;
 
+    setMapReady(false);
     let cancelled = false;
 
-    ensureLeafletLoaded()
-      .then((L) => {
-        if (cancelled || !mapContainerRef.current || !L) return;
+    const timer = setTimeout(() => {
+      if (cancelled || !mapRef.current) return;
 
-        if (mapInstanceRef.current) {
-          mapInstanceRef.current.remove();
-          mapInstanceRef.current = null;
-        }
+      loadLeafletOnce()
+        .then((L) => {
+          if (cancelled || !mapRef.current || !L) return;
 
-        const defaultCenter: [number, number] = [41.9981, 21.4254];
-        const map = L.map(mapContainerRef.current, {
-          zoomControl: true,
-        }).setView(defaultCenter, 10);
+          if (leafletMapRef.current) {
+            leafletMapRef.current.remove();
+            leafletMapRef.current = null;
+          }
 
-        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-          attribution: '&copy; OpenStreetMap',
-          maxZoom: 19,
-        }).addTo(map);
+          const map = L.map(mapRef.current, {
+            zoomControl: true,
+          }).setView([41.9981, 21.4254], 10);
 
-        const latLngs: Array<[number, number]> = [];
+          L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+            attribution: '&copy; OpenStreetMap',
+            maxZoom: 19,
+          }).addTo(map);
 
-        validPoints.forEach((pt) => {
-          const lat = pt.coords!.lat;
-          const lng = pt.coords!.lng;
-          latLngs.push([lat, lng]);
+          const latLngs: Array<[number, number]> = [];
 
-          const numberedIcon = L.divIcon({
-            className: 'custom-numbered-pin',
-            html: `<div style="background:#2563eb;color:#fff;border:2px solid #fff;border-radius:9999px;width:26px;height:26px;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:11px;box-shadow:0 2px 6px rgba(0,0,0,0.35);">${pt.index}</div>`,
-            iconSize: [26, 26],
-            iconAnchor: [13, 13],
+          validPoints.forEach((pt) => {
+            const lat = pt.coords!.lat;
+            const lng = pt.coords!.lng;
+            latLngs.push([lat, lng]);
+
+            const icon = L.divIcon({
+              className: 'ruta-num-marker',
+              html: `<div style="background:#2563eb;color:#fff;border:2px solid #fff;border-radius:9999px;width:26px;height:26px;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:11px;box-shadow:0 2px 6px rgba(0,0,0,0.35);">${pt.index}</div>`,
+              iconSize: [26, 26],
+              iconAnchor: [13, 13],
+            });
+
+            L.marker([lat, lng], { icon })
+              .addTo(map)
+              .bindPopup(`<b>#${pt.index} [${pt.code}]</b><br/>${pt.name}`);
           });
 
-          L.marker([lat, lng], { icon: numberedIcon })
-            .addTo(map)
-            .bindPopup(
-              `<b>#${pt.index} [${pt.code}]</b><br/>${pt.name}`
-            );
-        });
-
-        if (latLngs.length > 1) {
-          L.polyline(latLngs, {
-            color: '#2563eb',
-            weight: 3,
-            opacity: 0.75,
-          }).addTo(map);
-        }
-
-        if (latLngs.length === 1) {
-          map.setView(latLngs[0], 15);
-        } else if (latLngs.length > 1) {
-          map.fitBounds(latLngs, { padding: [30, 30] });
-        }
-
-        mapInstanceRef.current = map;
-        setTimeout(() => {
-          if (mapInstanceRef.current) {
-            mapInstanceRef.current.invalidateSize();
+          if (latLngs.length > 1) {
+            L.polyline(latLngs, {
+              color: '#2563eb',
+              weight: 3,
+              opacity: 0.8,
+            }).addTo(map);
           }
-        }, 120);
-      })
-      .catch(() => {
-        // Ако нема интернет за мапата, листата подолу останува достапна
-      });
+
+          if (latLngs.length === 1) {
+            map.setView(latLngs[0], 15);
+          } else if (latLngs.length > 1) {
+            map.fitBounds(latLngs, { padding: [30, 30] });
+          }
+
+          leafletMapRef.current = map;
+          setMapReady(true);
+          setTimeout(() => {
+            leafletMapRef.current?.invalidateSize?.();
+          }, 150);
+        })
+        .catch(() => {
+          if (!cancelled) setMapReady(false);
+        });
+    }, 60);
 
     return () => {
       cancelled = true;
-      if (mapInstanceRef.current) {
-        mapInstanceRef.current.remove();
-        mapInstanceRef.current = null;
+      clearTimeout(timer);
+      if (leafletMapRef.current) {
+        leafletMapRef.current.remove();
+        leafletMapRef.current = null;
       }
     };
-  }, [storeIds]);
+  }, [isOpen, safeIds.join(',')]);
 
-  if (!storeIds) return null;
+  if (!isOpen) return null;
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/55 flex items-center justify-center p-2 md:p-4"
+      className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-2 md:p-4"
       onClick={onClose}
     >
       <div
@@ -177,10 +189,10 @@ export default function CelaRutaMapaModal({
         <div className="flex items-start justify-between gap-2">
           <div>
             <div className="text-base font-extrabold text-slate-900">
-              Цела рута на мапа ({storeIds.length} дуќани)
+              Цела рута на мапа ({safeIds.length} дуќани)
             </div>
             <div className="text-xs text-slate-600">
-              Со координати: <b>{validPoints.length}</b>/{storeIds.length}
+              Со координати: <b>{validPoints.length}</b>/{safeIds.length}
               {totalKm > 0 && (
                 <span>
                   {' '}
@@ -198,12 +210,21 @@ export default function CelaRutaMapaModal({
           </button>
         </div>
 
-        <div
-          ref={mapContainerRef}
-          className="w-full h-80 md:h-96 rounded-xl border border-slate-300 bg-slate-100 overflow-hidden"
-        />
+        <div className="relative w-full h-72 md:h-96 rounded-xl border border-slate-300 bg-slate-100 overflow-hidden">
+          <div ref={mapRef} className="w-full h-full" />
+          {!mapReady && (
+            <div className="absolute inset-0 flex flex-col items-center justify-center gap-1 text-xs font-bold text-slate-600 bg-slate-100/90 p-3 text-center">
+              <MapPin className="w-5 h-5 text-blue-600" />
+              <span>
+                Се вчитува мапата... Ако нема интернет за мапата, сите{' '}
+                {safeIds.length} точки (1..{safeIds.length}) се подолу во
+                листата.
+              </span>
+            </div>
+          )}
+        </div>
 
-        <div className="border border-slate-200 rounded-xl divide-y divide-slate-100 max-h-48 overflow-y-auto">
+        <div className="border border-slate-200 rounded-xl divide-y divide-slate-100 max-h-56 overflow-y-auto">
           {items.map((pt, idx) => (
             <div
               key={`${pt.id}-${pt.index}`}
