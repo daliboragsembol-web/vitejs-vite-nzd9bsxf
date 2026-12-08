@@ -41,6 +41,10 @@ export function startUserGpsTracking(params: {
   }
 
   let lastCoords: { lat: number; lng: number } | null = null;
+  let activeDateKey = getTodayDateKey();
+  let driveFirstSeenTime = '';
+  let accumulatedDriveKm = 0;
+
   let currentStopKey: string | null = null;
   let stopStartTs = 0;
   let stopLogId = '';
@@ -74,20 +78,39 @@ export function startUserGpsTracking(params: {
     };
     const dateKey = getTodayDateKey();
 
+    if (dateKey !== activeDateKey) {
+      activeDateKey = dateKey;
+      driveFirstSeenTime = '';
+      accumulatedDriveKm = 0;
+      currentStopKey = null;
+      stopStartTs = 0;
+      stopLogId = '';
+    }
+
     if (!lastCoords) {
       lastCoords = curr;
+      const nearest = findNearestStore(curr);
+      currentStopKey = nearest.store
+        ? `store-${nearest.store.id}`
+        : `unplanned-${curr.lat.toFixed(3)}-${curr.lng.toFixed(3)}`;
+      stopStartTs = now;
+      stopLogId = `stop-${username}-${dateKey}-${now}`;
+      stopCoords = curr;
+      stopStore = nearest.store;
+      stopIsPlanned = Boolean(nearest.store);
+      return;
     }
 
     const movedKm = distanceKmBetween(lastCoords, curr);
     const isMoving = movedKm >= 0.05;
 
     if (isMoving) {
-      if (currentStopKey && stopStartTs > 0) {
+      if (currentStopKey && stopStartTs > 0 && stopLogId) {
         const durationMinutes = Math.max(
-          1,
+          0,
           Math.round((now - stopStartTs) / 60000)
         );
-        if (durationMinutes >= 1 && stopLogId) {
+        if (durationMinutes >= 1) {
           onRecordActivity({
             id: stopLogId,
             dateKey,
@@ -115,27 +138,37 @@ export function startUserGpsTracking(params: {
         stopLogId = '';
       }
 
+      if (!driveFirstSeenTime) {
+        driveFirstSeenTime = formatTimeHHMM(now);
+      }
+      accumulatedDriveKm = Number((accumulatedDriveKm + movedKm).toFixed(2));
       const nearest = findNearestStore(curr);
+
       onRecordActivity({
-        id: `move-${username}-${dateKey}-${now}`,
+        id: `move-${username}-${dateKey}`,
         dateKey,
         username,
         role,
         storeId: nearest.store?.id ? String(nearest.store.id) : undefined,
         storeCode: nearest.store?.code ? String(nearest.store.code) : undefined,
-        storeName: nearest.store?.name || 'Движење / возење',
+        storeName: 'Движење / возење',
         lat: curr.lat,
         lng: curr.lng,
-        arrivedAt: formatTimeHHMM(now),
+        arrivedAt: driveFirstSeenTime,
         departedAt: formatTimeHHMM(now),
         durationMinutes: 0,
-        legDistanceKm: Number(movedKm.toFixed(2)),
-        isOnPlannedRoute: Boolean(nearest.store),
+        legDistanceKm: accumulatedDriveKm,
+        isOnPlannedRoute: true,
         status: 'Возење',
       });
 
       lastCoords = curr;
     } else {
+      // Игнорирај ситен GPS шум под 30m за стабилно мерење на стоењето
+      if (movedKm < 0.03) {
+        lastCoords = curr;
+      }
+
       const nearest = findNearestStore(curr);
       const stopKey = nearest.store
         ? `store-${nearest.store.id}`
