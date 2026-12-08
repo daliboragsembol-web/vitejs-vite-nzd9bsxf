@@ -314,7 +314,6 @@ export default function CommercialistWorkspace({
     []
   );
 
-  // Филтри за "1. Рута" (Комерцијалист и Ден)
   const [routeComm, setRouteComm] = useState<string>('');
   const [routeDay, setRouteDay] = useState<string>('');
   const [activeStoreIds, setActiveStoreIds] = useState<string[]>([]);
@@ -356,7 +355,6 @@ export default function CommercialistWorkspace({
   const [navBatchIndex, setNavBatchIndex] = useState<number>(0);
   const [navStarted, setNavStarted] = useState<boolean>(false);
 
-  // Состојби за "2. Креирај рута" (Комерцијалист и Ден)
   const [createComm, setCreateComm] = useState<string>('');
   const [createDay, setCreateDay] = useState<string>('');
   const [createPoolIds, setCreatePoolIds] = useState<string[]>([]);
@@ -366,7 +364,6 @@ export default function CommercialistWorkspace({
   >({});
   const [createSearchInput, setCreateSearchInput] = useState<string>('');
 
-  // Рачно креирање нов дуќан во нова рута (нов реон)
   const [manualComm, setManualComm] = useState<string>('');
   const [manualDay, setManualDay] = useState<string>('');
   const [manualName, setManualName] = useState<string>('');
@@ -377,7 +374,6 @@ export default function CommercialistWorkspace({
   const [manualGpsLoading, setManualGpsLoading] = useState<boolean>(false);
   const [manualDraftStoreIds, setManualDraftStoreIds] = useState<string[]>([]);
 
-  // Модал за мапа
   const [fullRouteMapIds, setFullRouteMapIds] = useState<string[] | null>(
     null
   );
@@ -751,7 +747,6 @@ export default function CommercialistWorkspace({
     );
   };
 
-  // --- Рачно креирање нов дуќан во нова рута (нов реон) ---
   const handleCaptureManualGps = () => {
     if (!navigator.geolocation) {
       onNotify('error', 'Уредот не поддржува GPS локација.');
@@ -861,7 +856,6 @@ export default function CommercialistWorkspace({
     );
   };
 
-  // --- Логика за "2. Креирај рута" (постоечка база) ---
   const handleEnterCreateEditor = () => {
     if (!createComm && !createDay) {
       onNotify('error', 'Избери барем еден филтер (комерцијалист или ден).');
@@ -1011,7 +1005,6 @@ export default function CommercialistWorkspace({
     setScreen('route');
   };
 
-  // --- Leaflet мапа со повеќекратно освежување против бели плочки ---
   const mapPoints = useMemo(() => {
     if (!fullRouteMapIds) return [];
     return fullRouteMapIds.map((id, index) => {
@@ -1257,7 +1250,6 @@ export default function CommercialistWorkspace({
     </header>
   );
 
-  // ГЛАВНО МЕНИ
   if (screen === 'menu') {
     return (
       <div className="space-y-4">
@@ -1293,7 +1285,6 @@ export default function CommercialistWorkspace({
     );
   }
 
-  // 1. РУТА (АКТИВНА ТЕКОВНА РУТА)
   if (screen === 'route') {
     const batches = getBatches(activeStoreIds);
     const hasMoreBatches = batches.length > 1 && navStarted;
@@ -1464,7 +1455,6 @@ export default function CommercialistWorkspace({
                     </div>
                   </div>
 
-                  {/* Известувања само за податоци што фалат — автоматски исчезнуваат штом се пополнат */}
                   {!hasCoords && (
                     <div className="rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-950 font-semibold">
                       <span>Нема внесена GPS локација — пополни ја.</span>
@@ -1680,7 +1670,6 @@ export default function CommercialistWorkspace({
     );
   }
 
-  // 2. КРЕИРАЈ РУТА — ЧЕКОР 1: ИЗБОР ОД БАЗА ИЛИ КРЕИРАЈ НОВА РУТА (НОВ РЕОН)
   if (screen === 'create_select') {
     const previewMatched = filterStoresByCriteria(createComm, createDay);
 
@@ -1754,7 +1743,6 @@ export default function CommercialistWorkspace({
     );
   }
 
-  // КРЕИРАЈ НОВА РУТА (РАЧНО ВНЕСУВАЊЕ ЗА НОВ РЕОН / ДОГОВОРЕНИ ДУЌАНИ)
   if (screen === 'create_new_manual') {
     return (
       <div className="space-y-4 text-base">
@@ -1912,7 +1900,6 @@ export default function CommercialistWorkspace({
     );
   }
 
-  // 2. КРЕИРАЈ РУТА — ЧЕКОР 2: СЕЛЕКТИРАЊЕ, РЕДОСЛЕД, ПРЕДЛОГ РУТА, ЗАЧУВАЈ И АКТИВИРАЈ
   return (
     <div className="space-y-4 text-base">
       {renderHeader('2. Креирај рута — Уредување', 'create_select')}
