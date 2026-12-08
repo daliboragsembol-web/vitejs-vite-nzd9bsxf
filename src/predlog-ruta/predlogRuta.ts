@@ -10,13 +10,19 @@ export function extractCoordsOrQueryFromMapsUrl(rawUrl: string): string {
   const dMatch = url.match(/!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/);
   if (dMatch) return `${dMatch[1]},${dMatch[2]}`;
 
+  const slashPairMatch = url.match(
+    /\/(-?\d{1,2}\.\d{3,}),\s*(-?\d{1,3}\.\d{3,})(?:\/|$|\?)/
+  );
+  if (slashPairMatch) return `${slashPairMatch[1]},${slashPairMatch[2]}`;
+
   try {
     const parsed = new URL(url);
     const qParam =
       parsed.searchParams.get('q') ||
       parsed.searchParams.get('query') ||
-      parsed.searchParams.get('destination');
-    if (qParam) return qParam.trim();
+      parsed.searchParams.get('destination') ||
+      parsed.searchParams.get('ll');
+    if (qParam) return decodeURIComponent(qParam).trim();
 
     const placeMatch = parsed.pathname.match(/\/place\/([^/]+)/);
     if (placeMatch && placeMatch[1]) {
@@ -33,7 +39,7 @@ export function parsePairFromText(
   text: string
 ): { lat: number; lng: number } | null {
   const pairMatch = text.match(
-    /(-?\d{1,2}(?:\.\d+)?)\s*,\s*(-?\d{1,3}(?:\.\d+)?)/
+    /(-?\d{1,2}(?:\.\d+)?)\s*[,;]\s*(-?\d{1,3}(?:\.\d+)?)/
   );
   if (!pairMatch) return null;
   const lat = Number(pairMatch[1]);
