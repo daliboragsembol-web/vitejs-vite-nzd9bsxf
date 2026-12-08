@@ -39,6 +39,12 @@ export function buildSingleStopMapsUrl(
   storeById: Map<string, StoreRecord>
 ): string {
   const st: any = storeById.get(String(storeId));
+  const coords = st ? parseLatLng(st) : null;
+  if (coords) {
+    return `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(
+      `${coords.lat},${coords.lng}`
+    )}&travelmode=driving`;
+  }
   const loc = String(st?.location || '').trim();
   if (loc.startsWith('http://') || loc.startsWith('https://')) {
     return loc;
