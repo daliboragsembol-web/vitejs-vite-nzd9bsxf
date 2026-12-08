@@ -12,23 +12,32 @@ export default async function handler(req, res) {
     return res.status(200).json({ results: {} });
   }
 
+  const isInRegion = (lat, lng) =>
+    Number.isFinite(lat) &&
+    Number.isFinite(lng) &&
+    lat >= 40.0 &&
+    lat <= 43.5 &&
+    lng >= 19.5 &&
+    lng <= 24.0;
+
   const extractCoords = (text) => {
     if (!text) return null;
-    const at = text.match(/@(-?\d{1,2}\.\d+),(-?\d{1,3}\.\d+)/);
-    if (at) return { lat: Number(at[1]), lng: Number(at[2]) };
 
-    const d34 = text.match(/!3d(-?\d{1,2}\.\d+)!4d(-?\d{1,3}\.\d+)/);
-    if (d34) return { lat: Number(d34[1]), lng: Number(d34[2]) };
+    const patterns = [
+      /@(-?\d{1,2}\.\d+),(-?\d{1,3}\.\d+)/g,
+      /!3d(-?\d{1,2}\.\d+)!4d(-?\d{1,3}\.\d+)/g,
+      /[?&](?:q|query|ll|destination)=(-?\d{1,2}\.\d+)(?:%2C|,)(-?\d{1,3}\.\d+)/gi,
+      /(-?\d{1,2}\.\d{4,})\s*,\s*(-?\d{1,3}\.\d{4,})/g,
+    ];
 
-    const q = text.match(/[?&](?:q|query|ll|destination)=(-?\d{1,2}\.\d+)(?:%2C|,)(-?\d{1,3}\.\d+)/i);
-    if (q) return { lat: Number(q[1]), lng: Number(q[2]) };
-
-    const pair = text.match(/(-?\d{1,2}\.\d{4,})\s*,\s*(-?\d{1,3}\.\d{4,})/);
-    if (pair) {
-      const lat = Number(pair[1]);
-      const lng = Number(pair[2]);
-      if (Math.abs(lat) <= 90 && Math.abs(lng) <= 180) {
-        return { lat, lng };
+    for (const regex of patterns) {
+      let match;
+      while ((match = regex.exec(text)) !== null) {
+        const lat = Number(match[1]);
+        const lng = Number(match[2]);
+        if (isInRegion(lat, lng)) {
+          return { lat, lng };
+        }
       }
     }
     return null;
@@ -68,7 +77,7 @@ export default async function handler(req, res) {
           results[url] = fromHtml;
         }
       } catch {
-        // Игнорирај поединечен неуспешен линк
+        // Игнорирај неуспешен линк
       }
     })
   );
