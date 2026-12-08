@@ -414,11 +414,9 @@ export default function CommercialistWorkspace({
     null
   );
 
-  // Прозор за забелешка + избор на текст + копче за моментална GPS локација
+  // Прозор за забелешка + избор на текст + внеси ја моменталната локација
   const [noteModalStoreId, setNoteModalStoreId] = useState<string | null>(null);
   const [noteModalText, setNoteModalText] = useState<string>('');
-  const [noteModalShowLocEditor, setNoteModalShowLocEditor] =
-    useState<boolean>(false);
   const [draftNotes, setDraftNotes] = useState<Record<string, string>>({});
 
   const [navBatchIndex, setNavBatchIndex] = useState<number>(0);
@@ -722,17 +720,16 @@ export default function CommercialistWorkspace({
           prev.map((item) => (item.id === st.id ? updatedStore : item))
         );
         setGpsLoadingStoreId(null);
-        setNoteModalShowLocEditor(false);
         onNotify(
           'success',
-          `Зачувана моментална GPS локација (${decimalLoc}) во главната база.`
+          `Внесена моментална локација (${decimalLoc}) во главната база.`
         );
       },
       () => {
         setGpsLoadingStoreId(null);
         onNotify(
           'error',
-          'Не може да се преземе GPS локација. Провери дозвола за локација.'
+          'Не може да се преземе моменталната локација. Провери GPS дозвола.'
         );
       },
       { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 }
@@ -787,7 +784,6 @@ export default function CommercialistWorkspace({
   const openNoteModalForStore = (storeId: string) => {
     setNoteModalStoreId(storeId);
     setNoteModalText(getNoteValue(storeId));
-    setNoteModalShowLocEditor(false);
   };
 
   const handleSelectQuickNoteOption = (optionText: string) => {
@@ -806,7 +802,6 @@ export default function CommercialistWorkspace({
     onSaveCommNote(noteModalStoreId, commKey, trimmed);
     setNoteModalStoreId(null);
     setNoteModalText('');
-    setNoteModalShowLocEditor(false);
     onNotify(
       'success',
       trimmed.trim() ? 'Забелешката е зачувана.' : 'Забелешката е избришана.'
@@ -1222,14 +1217,14 @@ export default function CommercialistWorkspace({
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between gap-2">
-          <div className="text-base font-extrabold text-slate-900 truncate">
+          <div className="text-base font-extrabold text-slate-900 break-words">
             [{noteModalStore.code || 'Без шифра'}]{' '}
             {noteModalStore.name || 'Дуќан'}
           </div>
           <button
             type="button"
             onClick={() => setNoteModalStoreId(null)}
-            className="p-1.5 rounded-lg bg-slate-100 text-slate-700"
+            className="p-1.5 rounded-lg bg-slate-100 text-slate-700 shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
@@ -1237,7 +1232,7 @@ export default function CommercialistWorkspace({
 
         <div className="space-y-1.5">
           <div className="text-xs font-bold text-slate-600">
-            Избор на готов текст:
+            Избор на текст:
           </div>
           <div className="flex flex-wrap gap-1.5">
             {QUICK_NOTE_OPTIONS.map((opt) => (
@@ -1262,37 +1257,17 @@ export default function CommercialistWorkspace({
           className="w-full rounded-xl border border-slate-300 p-3 text-sm bg-white focus:outline-none focus:border-blue-500"
         />
 
-        <div className="pt-2 border-t border-slate-100 space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-semibold text-slate-500 truncate">
-              Локација: {noteModalStore.location || 'Нема'}
-            </span>
-            <button
-              type="button"
-              onClick={() => setNoteModalShowLocEditor((prev) => !prev)}
-              className="px-3 py-1.5 rounded-xl bg-amber-50 text-amber-900 border border-amber-200 text-xs font-bold inline-flex items-center gap-1 shrink-0"
-            >
-              <MapPin className="w-3.5 h-3.5" />
-              Смени локација
-            </button>
-          </div>
-
-          {noteModalShowLocEditor && (
-            <div className="rounded-xl bg-slate-50 border border-slate-200 p-2.5 text-xs">
-              <button
-                type="button"
-                disabled={gpsLoadingStoreId === noteModalStore.id}
-                onClick={() => handleCaptureCurrentGps(noteModalStore)}
-                className="w-full px-3 py-2.5 rounded-xl bg-emerald-600 text-white font-bold inline-flex items-center justify-center gap-1.5"
-              >
-                <Crosshair className="w-4 h-4" />
-                {gpsLoadingStoreId === noteModalStore.id
-                  ? 'Се презема моментална локација...'
-                  : 'Земи моментална локација'}
-              </button>
-            </div>
-          )}
-        </div>
+        <button
+          type="button"
+          disabled={gpsLoadingStoreId === noteModalStore.id}
+          onClick={() => handleCaptureCurrentGps(noteModalStore)}
+          className="w-full px-3.5 py-2.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-950 border border-amber-200 text-xs font-extrabold inline-flex items-center justify-center gap-1.5"
+        >
+          <Crosshair className="w-4 h-4" />
+          {gpsLoadingStoreId === noteModalStore.id
+            ? 'Се презема моменталната локација...'
+            : 'Внеси ја моменталната локација'}
+        </button>
 
         <div className="flex items-center justify-end gap-2 pt-1">
           <button
@@ -1314,6 +1289,8 @@ export default function CommercialistWorkspace({
       </div>
     </div>
   ) : null;
+
+  const hasAnyMapCoords = mapPoints.some((p) => Boolean(p.coords));
 
   const fullRouteModal = fullRouteMapIds ? (
     <div
@@ -1344,13 +1321,16 @@ export default function CommercialistWorkspace({
         </div>
 
         <div className="p-4 overflow-y-auto space-y-4">
-          {mapPoints.some((p) => p.coords) ? (
-            <div
-              ref={mapContainerRef}
-              style={{ minHeight: '320px' }}
-              className="w-full h-80 sm:h-96 rounded-xl border border-slate-200 bg-slate-100 z-0"
-            />
-          ) : (
+          <div
+            ref={mapContainerRef}
+            style={{
+              minHeight: '320px',
+              display: hasAnyMapCoords ? 'block' : 'none',
+            }}
+            className="w-full h-80 sm:h-96 rounded-xl border border-slate-200 bg-slate-100 z-0"
+          />
+
+          {!hasAnyMapCoords && (
             <div className="rounded-xl bg-amber-50 border border-amber-200 p-3.5 text-sm text-amber-950 font-medium">
               Нема внесени GPS координати за точките — подолу е прикажан
               целосниот редослед на дуќаните.
@@ -1548,12 +1528,11 @@ export default function CommercialistWorkspace({
             Избери Комерцијалист и Ден за да се вчита активната рута.
           </div>
         ) : (
-          <div className="space-y-2">
+          <div className="space-y-1.5">
             {activeStoreIds.map((storeId, idx) => {
               const st: any = storeById.get(storeId);
               if (!st) return null;
 
-              const hasCoords = Boolean(parseLatLng(st) || st.location?.trim());
               const hasPhone = Boolean(st.phone && String(st.phone).trim());
               const hasCode = Boolean(st.code && String(st.code).trim());
               const posVal =
@@ -1566,10 +1545,10 @@ export default function CommercialistWorkspace({
               return (
                 <div
                   key={`${st.id}-${idx}`}
-                  className="bg-white rounded-xl border border-slate-200 px-3 py-2.5 space-y-2"
+                  className="bg-white rounded-xl border border-slate-200 px-3 py-2 space-y-1.5"
                 >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0 flex-1 flex items-start gap-2">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div className="min-w-0 flex-1 flex items-center gap-2">
                       <input
                         type="number"
                         min={1}
@@ -1585,7 +1564,7 @@ export default function CommercialistWorkspace({
                             return next;
                           })
                         }
-                        className="w-12 rounded-lg border border-blue-300 bg-blue-50/50 px-1 py-1 text-center text-sm font-extrabold text-blue-800 shrink-0 mt-0.5"
+                        className="w-11 rounded-lg border border-blue-300 bg-blue-50/50 px-1 py-1 text-center text-sm font-extrabold text-blue-800 shrink-0"
                       />
                       <div className="min-w-0 flex-1">
                         <div className="text-sm font-extrabold text-slate-900 leading-snug break-words">
@@ -1594,7 +1573,7 @@ export default function CommercialistWorkspace({
                           </span>
                           <span>{st.name || 'Дуќан'}</span>
                         </div>
-                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-0.5 text-xs">
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs">
                           {hasPhone ? (
                             <a
                               href={cleanPhoneHref(st.phone!)}
@@ -1609,15 +1588,15 @@ export default function CommercialistWorkspace({
                             </span>
                           )}
                           {existingNote && (
-                            <span className="text-blue-700 font-semibold truncate max-w-[220px]">
-                              • Забелешка: {existingNote}
+                            <span className="text-blue-700 font-semibold break-words">
+                              • {existingNote}
                             </span>
                           )}
                         </div>
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-1.5 shrink-0">
+                    <div className="flex items-center gap-1.5 shrink-0 self-end sm:self-center">
                       <button
                         type="button"
                         onClick={() => openNoteModalForStore(st.id)}
@@ -1649,25 +1628,8 @@ export default function CommercialistWorkspace({
                     </div>
                   </div>
 
-                  {!hasCoords && (
-                    <div className="rounded-lg bg-amber-50 border border-amber-200 px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-950 font-semibold">
-                      <span>Нема GPS локација</span>
-                      <button
-                        type="button"
-                        disabled={gpsLoadingStoreId === st.id}
-                        onClick={() => handleCaptureCurrentGps(st)}
-                        className="px-2.5 py-1 rounded-md bg-amber-600 text-white font-bold inline-flex items-center gap-1"
-                      >
-                        <Crosshair className="w-3 h-3" />
-                        {gpsLoadingStoreId === st.id
-                          ? 'GPS...'
-                          : 'Зачувај GPS'}
-                      </button>
-                    </div>
-                  )}
-
                   {!hasPhone && (
-                    <div className="rounded-lg bg-sky-50 border border-sky-200 px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-2 text-xs text-sky-950 font-semibold">
+                    <div className="rounded-lg bg-sky-50 border border-sky-200 px-2.5 py-1 flex flex-wrap items-center justify-between gap-2 text-xs text-sky-950 font-semibold">
                       <span>Нема телефон</span>
                       {editingPhoneStoreId === st.id ? (
                         <div className="flex items-center gap-1">
@@ -1702,7 +1664,7 @@ export default function CommercialistWorkspace({
                   )}
 
                   {!hasCode && (
-                    <div className="rounded-lg bg-indigo-50 border border-indigo-200 px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-2 text-xs text-indigo-950 font-semibold">
+                    <div className="rounded-lg bg-indigo-50 border border-indigo-200 px-2.5 py-1 flex flex-wrap items-center justify-between gap-2 text-xs text-indigo-950 font-semibold">
                       <span>Нема шифра</span>
                       {editingCodeStoreId === st.id ? (
                         <div className="flex items-center gap-1">
@@ -1736,7 +1698,7 @@ export default function CommercialistWorkspace({
                     </div>
                   )}
 
-                  <div className="flex gap-2 text-xs pt-0.5">
+                  <div className="flex gap-2 text-xs">
                     <button
                       type="button"
                       onClick={() =>
@@ -1745,7 +1707,7 @@ export default function CommercialistWorkspace({
                           [st.id]: { status: 'completed' },
                         }))
                       }
-                      className={`flex-1 py-1.5 rounded-lg font-bold ${
+                      className={`flex-1 py-1 rounded-lg font-bold ${
                         visit.status === 'completed'
                           ? 'bg-emerald-600 text-white'
                           : 'bg-emerald-50 text-emerald-800 border border-emerald-200'
@@ -1764,7 +1726,7 @@ export default function CommercialistWorkspace({
                           },
                         }))
                       }
-                      className={`flex-1 py-1.5 rounded-lg font-bold ${
+                      className={`flex-1 py-1 rounded-lg font-bold ${
                         visit.status === 'delayed'
                           ? 'bg-amber-600 text-white'
                           : 'bg-amber-50 text-amber-900 border border-amber-200'
