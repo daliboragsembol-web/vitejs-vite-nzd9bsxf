@@ -1114,32 +1114,78 @@ export default function CommercialistWorkspace({
       });
       mapInstanceRef.current = map;
 
-      const osmLayer = L.tileLayer(
-        'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
+      const tileSources = [
         {
-          attribution: '&copy; OpenStreetMap',
-          maxZoom: 19,
-        }
-      );
-
-      const cartoLayer = L.tileLayer(
-        'https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png',
+          url: 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',
+          opts: {
+            attribution: '&copy; OpenStreetMap &copy; CARTO',
+            maxZoom: 19,
+          },
+        },
         {
-          attribution: '&copy; OpenStreetMap &copy; CARTO',
-          maxZoom: 19,
-        }
-      );
+          url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',
+          opts: { attribution: 'Tiles &copy; Esri', maxZoom: 19 },
+        },
+        {
+          url: 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
+          opts: { attribution: '&copy; OpenStreetMap', maxZoom: 19 },
+        },
+      ];
 
-      let tileErrors = 0;
-      osmLayer.on('tileerror', () => {
-        tileErrors += 1;
-        if (tileErrors >= 2 && !map.hasLayer(cartoLayer)) {
-          map.removeLayer(osmLayer);
-          cartoLayer.addTo(map);
-        }
-      });
+      let activeSourceIdx = 0;
+      let currentLayer: any = null;
+      let loadedTilesForCurrent = 0;
+      let errorsForCurrent = 0;
 
-      osmLayer.addTo(map);
+      const attachSource = (idx: number) => {
+        if (cancelled || !mapInstanceRef.current || idx >= tileSources.length) {
+          return;
+        }
+        activeSourceIdx = idx;
+        loadedTilesForCurrent = 0;
+        errorsForCurrent = 0;
+
+        if (currentLayer && map.hasLayer(currentLayer)) {
+          map.removeLayer(currentLayer);
+        }
+
+        const src = tileSources[idx];
+        const layer = L.tileLayer(src.url, src.opts);
+        currentLayer = layer;
+
+        layer.on('tileload', () => {
+          loadedTilesForCurrent += 1;
+        });
+
+        layer.on('tileerror', () => {
+          errorsForCurrent += 1;
+          if (
+            loadedTilesForCurrent === 0 &&
+            errorsForCurrent >= 2 &&
+            activeSourceIdx + 1 < tileSources.length
+          ) {
+            attachSource(activeSourceIdx + 1);
+          }
+        });
+
+        layer.addTo(map);
+
+        timers.push(
+          window.setTimeout(() => {
+            if (
+              !cancelled &&
+              mapInstanceRef.current &&
+              currentLayer === layer &&
+              loadedTilesForCurrent === 0 &&
+              activeSourceIdx + 1 < tileSources.length
+            ) {
+              attachSource(activeSourceIdx + 1);
+            }
+          }, 2200)
+        );
+      };
+
+      attachSource(0);
 
       mapPoints.forEach((pt) => {
         if (!pt.coords) return;
