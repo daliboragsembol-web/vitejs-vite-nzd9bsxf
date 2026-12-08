@@ -12,6 +12,7 @@ const STORAGE_KEY = 'ag_sembol_stores_v1';
 const USERS_STORAGE_KEY = 'ag_sembol_users_v1';
 const ROUTES_STORAGE_KEY = 'ag_sembol_driver_routes_v1';
 const COMM_NOTES_STORAGE_KEY = 'ag_sembol_comm_notes_v1';
+const ACTIVITY_LOGS_STORAGE_KEY = 'ag_sembol_activity_logs_v1';
 
 const CLOUD_BIN_URL = 'https://api.jsonbin.io/v3/b/6b15ee8575de94618d47ee94';
 const CLOUD_API_KEY =
@@ -74,6 +75,7 @@ type RemotePayload = {
   users: AppUser[];
   driverRoutes?: DriverRoutePlan[];
   commNotes?: CommercialistDeliveryNote[];
+  activityLogs?: RouteActivityLogEntry[];
   updatedAt?: number;
 };
 
@@ -157,6 +159,17 @@ function loadLocalCommNotes(): CommercialistDeliveryNote[] {
   }
 }
 
+function loadLocalActivityLogs(): RouteActivityLogEntry[] {
+  try {
+    const raw = localStorage.getItem(ACTIVITY_LOGS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
 async function fetchFromCloud(): Promise<RemotePayload | null> {
   if (!CLOUD_BIN_URL) return null;
 
@@ -186,6 +199,9 @@ async function fetchFromCloud(): Promise<RemotePayload | null> {
       ? record.driverRoutes
       : [],
     commNotes: Array.isArray(record?.commNotes) ? record.commNotes : [],
+    activityLogs: Array.isArray(record?.activityLogs)
+      ? record.activityLogs
+      : [],
     updatedAt: typeof record?.updatedAt === 'number' ? record.updatedAt : 0,
   };
 }
@@ -217,6 +233,9 @@ export default function App() {
     useState<DriverRoutePlan[]>(loadLocalRoutes);
   const [commNotes, setCommNotes] =
     useState<CommercialistDeliveryNote[]>(loadLocalCommNotes);
+  const [activityLogs, setActivityLogs] = useState<RouteActivityLogEntry[]>(
+    loadLocalActivityLogs
+  );
 
   const [isAdminLoggedIn, setIsAdminLoggedIn] = useState(false);
   const [adminTab, setAdminTab] = useState<'manage' | 'reports'>('manage');
@@ -247,7 +266,8 @@ export default function App() {
       nextStores: StoreRecord[],
       nextUsers: AppUser[],
       nextRoutes: DriverRoutePlan[],
-      nextCommNotes: CommercialistDeliveryNote[]
+      nextCommNotes: CommercialistDeliveryNote[],
+      nextLogs: RouteActivityLogEntry[]
     ) => {
       try {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(nextStores));
@@ -256,6 +276,10 @@ export default function App() {
         localStorage.setItem(
           COMM_NOTES_STORAGE_KEY,
           JSON.stringify(nextCommNotes)
+        );
+        localStorage.setItem(
+          ACTIVITY_LOGS_STORAGE_KEY,
+          JSON.stringify(nextLogs)
         );
       } catch {
         // игнорирај ако локалната меморија е полна
@@ -269,9 +293,16 @@ export default function App() {
       nextStores: StoreRecord[],
       nextUsers: AppUser[],
       nextRoutes: DriverRoutePlan[],
-      nextCommNotes: CommercialistDeliveryNote[]
+      nextCommNotes: CommercialistDeliveryNote[],
+      nextLogs: RouteActivityLogEntry[]
     ) => {
-      persistLocal(nextStores, nextUsers, nextRoutes, nextCommNotes);
+      persistLocal(
+        nextStores,
+        nextUsers,
+        nextRoutes,
+        nextCommNotes,
+        nextLogs
+      );
       if (!CLOUD_BIN_URL) return;
 
       try {
@@ -281,6 +312,7 @@ export default function App() {
           users: nextUsers,
           driverRoutes: nextRoutes,
           commNotes: nextCommNotes,
+          activityLogs: nextLogs,
           updatedAt: Date.now(),
         });
       } catch {
@@ -313,11 +345,19 @@ export default function App() {
         if (!remote) return;
         const nextRoutes = remote.driverRoutes ?? [];
         const nextCommNotes = remote.commNotes ?? [];
+        const nextLogs = remote.activityLogs ?? [];
         setStores(remote.stores);
         setUsers(remote.users);
         setDriverRoutes(nextRoutes);
         setCommNotes(nextCommNotes);
-        persistLocal(remote.stores, remote.users, nextRoutes, nextCommNotes);
+        setActivityLogs(nextLogs);
+        persistLocal(
+          remote.stores,
+          remote.users,
+          nextRoutes,
+          nextCommNotes,
+          nextLogs
+        );
         if (showMessage) {
           notify(
             'success',
@@ -339,7 +379,28 @@ export default function App() {
     pullLatestFromCloud(false);
   }, [pullLatestFromCloud]);
 
-  const derivedActivityLogs = useMemo<RouteActivityLogEntry[]>(() => {
+  const handleRecordActivityLog = useCallback(
+    (entry: RouteActivityLogEntry) => {
+      setActivityLogs((prev) => {
+        const idx = prev.findIndex((item) => item.id === entry.id);
+        const updated =
+          idx >= 0
+            ? prev.map((item, i) => (i === idx ? { ...item, ...entry } : item))
+            : [entry, ...prev];
+        // Чувај до последни 1500 логови за да остане брзо и компактно
+        const trimmed = updated.slice(0, 1500);
+        void pushState(stores, users, driverRoutes, commNotes, trimmed);
+        return trimmed;
+      });
+    },
+    [stores, users, driverRoutes, commNotes, pushState]
+  );
+
+  const combinedActivityLogs = useMemo<RouteActivityLogEntry[]>(() => {
+    if (activityLogs.length > 0) {
+      return activityLogs;
+    }
+
     const storeById = new Map<string, any>();
     stores.forEach((s: any) => {
       if (s?.id) storeById.set(String(s.id), s);
@@ -391,7 +452,7 @@ export default function App() {
     });
 
     return entries;
-  }, [stores, driverRoutes, commNotes]);
+  }, [activityLogs, stores, driverRoutes, commNotes]);
 
   const handleImportStores = (items: NewStoreInput[]) => {
     const now = Date.now();
@@ -401,26 +462,50 @@ export default function App() {
     }));
     const nextStores = [...records, ...stores];
     setStores(nextStores);
-    void pushState(nextStores, users, driverRoutes, commNotes);
+    void pushState(
+      nextStores,
+      users,
+      driverRoutes,
+      commNotes,
+      activityLogs
+    );
   };
 
   const handleUpdateStore = (updated: StoreRecord) => {
     const nextStores = stores.map((s) => (s.id === updated.id ? updated : s));
     setStores(nextStores);
-    void pushState(nextStores, users, driverRoutes, commNotes);
+    void pushState(
+      nextStores,
+      users,
+      driverRoutes,
+      commNotes,
+      activityLogs
+    );
   };
 
   const handleDeleteStore = (storeId: string) => {
     const nextStores = stores.filter((s) => s.id !== storeId);
     setStores(nextStores);
-    void pushState(nextStores, users, driverRoutes, commNotes);
+    void pushState(
+      nextStores,
+      users,
+      driverRoutes,
+      commNotes,
+      activityLogs
+    );
   };
 
   const handleDeleteManyStores = (storeIds: string[]) => {
     const idSet = new Set(storeIds);
     const nextStores = stores.filter((s) => !idSet.has(s.id));
     setStores(nextStores);
-    void pushState(nextStores, users, driverRoutes, commNotes);
+    void pushState(
+      nextStores,
+      users,
+      driverRoutes,
+      commNotes,
+      activityLogs
+    );
   };
 
   const handleAddUser = (user: Omit<AppUser, 'id'>) => {
@@ -430,13 +515,25 @@ export default function App() {
     };
     const nextUsers = [newUser, ...users];
     setUsers(nextUsers);
-    void pushState(stores, nextUsers, driverRoutes, commNotes);
+    void pushState(
+      stores,
+      nextUsers,
+      driverRoutes,
+      commNotes,
+      activityLogs
+    );
   };
 
   const handleDeleteUser = (userId: string) => {
     const nextUsers = users.filter((u) => u.id !== userId);
     setUsers(nextUsers);
-    void pushState(stores, nextUsers, driverRoutes, commNotes);
+    void pushState(
+      stores,
+      nextUsers,
+      driverRoutes,
+      commNotes,
+      activityLogs
+    );
   };
 
   const handleSaveDriverRoute = (plan: DriverRoutePlan) => {
@@ -445,7 +542,13 @@ export default function App() {
       ? driverRoutes.map((r) => (r.id === plan.id ? plan : r))
       : [plan, ...driverRoutes];
     setDriverRoutes(nextRoutes);
-    void pushState(stores, users, nextRoutes, commNotes);
+    void pushState(
+      stores,
+      users,
+      nextRoutes,
+      commNotes,
+      activityLogs
+    );
   };
 
   const handleSaveCommNote = (
@@ -472,7 +575,13 @@ export default function App() {
         ]
       : filtered;
     setCommNotes(nextNotes);
-    void pushState(stores, users, driverRoutes, nextNotes);
+    void pushState(
+      stores,
+      users,
+      driverRoutes,
+      nextNotes,
+      activityLogs
+    );
   };
 
   const handleLoginSubmit = (e: React.FormEvent) => {
@@ -550,6 +659,7 @@ export default function App() {
             commNotes={commNotes}
             isSyncing={isSyncing}
             onSaveRoute={handleSaveDriverRoute}
+            onRecordActivity={handleRecordActivityLog}
             onRefresh={() => void pullLatestFromCloud(true)}
             onLogout={handleLogoutAll}
             onNotify={notify}
@@ -750,7 +860,7 @@ export default function App() {
         {adminTab === 'reports' ? (
           <AdminRouteReports
             stores={stores}
-            activityLogs={derivedActivityLogs}
+            activityLogs={combinedActivityLogs}
             users={users}
           />
         ) : (
