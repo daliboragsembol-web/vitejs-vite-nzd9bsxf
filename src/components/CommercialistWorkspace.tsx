@@ -5,10 +5,8 @@ import {
   LogOut,
   Navigation,
   Map as MapIcon,
-  X,
   ArrowRight,
   Sparkles,
-  ExternalLink,
   RotateCcw,
 } from 'lucide-react';
 import type { StoreRecord } from '../types/store';
@@ -16,12 +14,10 @@ import { startUserGpsTracking } from '../utils/gpsTracker';
 import type { AppUser, CommercialistDeliveryNote } from '../App';
 import { getTodayDateKey } from '../App';
 import {
-  parseLatLng,
   normalizeLocationToDecimal,
   buildSuggestedOrder,
 } from '../predlog-ruta/predlogRuta';
 import {
-  ROUTE_CHUNK_SIZE,
   buildSingleStopMapsUrl,
   buildBatchMapsUrl,
   getRouteBatches,
@@ -40,12 +36,12 @@ import {
   persistCompletedToday,
   makeComboKey,
   makeDailyKey,
-  calcDistanceKm,
   isStoreRecord,
 } from '../komercijalist-ruta/commRouteStorage';
 import ZabeleskaIzvicnikModal from '../zabeleska/ZabeleskaIzvicnikModal';
 import RutaStoreCard from '../karticka-na-stop/RutaStoreCard';
 import KreirajRutaViews from '../komercijalist-ruta/KreirajRutaViews';
+import CelaRutaMapaModal from '../komercijalist-ruta/CelaRutaMapaModal';
 
 interface CommercialistWorkspaceProps {
   user: AppUser;
@@ -475,106 +471,6 @@ export default function CommercialistWorkspace({
     );
   };
 
-  const renderFullRouteMapModal = () => {
-    if (!fullRouteMapIds) return null;
-    const items = fullRouteMapIds.map((id, idx) => {
-      const st: any = storeById.get(String(id));
-      return {
-        index: idx + 1,
-        id: String(id),
-        code: st?.code || '—',
-        name: st?.name || 'Дуќан',
-        coords: parseLatLng(st),
-        singleUrl: buildSingleStopMapsUrl(String(id), storeById),
-      };
-    });
-
-    let totalKm = 0;
-    const legDistances = items.map((_, i) => {
-      if (i === 0 || !items[i - 1].coords || !items[i].coords) return null;
-      const d = calcDistanceKm(items[i - 1].coords!, items[i].coords!);
-      totalKm += d;
-      return d;
-    });
-
-    const fullMapsUrl = buildBatchMapsUrl(
-      fullRouteMapIds.slice(0, ROUTE_CHUNK_SIZE),
-      storeById
-    );
-
-    return (
-      <div
-        className="fixed inset-0 z-50 bg-black/55 flex items-center justify-center p-3"
-        onClick={() => setFullRouteMapIds(null)}
-      >
-        <div
-          className="bg-white rounded-2xl border border-slate-200 max-w-2xl w-full p-4 space-y-3 shadow-2xl max-h-[90vh] overflow-y-auto"
-          onClick={(e) => e.stopPropagation()}
-        >
-          <div className="flex items-start justify-between gap-2">
-            <div>
-              <div className="text-base font-extrabold text-slate-900">
-                Преглед на цела рута ({fullRouteMapIds.length} дуќани)
-              </div>
-              <div className="text-xs text-slate-600">
-                {totalKm > 0 && `Проценето растојание: ${totalKm.toFixed(1)} km`}
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => setFullRouteMapIds(null)}
-              className="p-2 rounded-xl bg-slate-100 text-slate-800"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-
-          {fullMapsUrl && (
-            <button
-              type="button"
-              onClick={() => launchExternalUrl(fullMapsUrl)}
-              className="w-full px-3.5 py-2.5 rounded-xl bg-blue-600 text-white text-xs font-extrabold inline-flex items-center justify-center gap-2"
-            >
-              <ExternalLink className="w-4 h-4" />
-              Отвори ја целата рута во Google Maps
-            </button>
-          )}
-
-          <div className="border border-slate-200 rounded-xl divide-y divide-slate-100">
-            {items.map((pt, idx) => (
-              <div
-                key={`${pt.id}-${pt.index}`}
-                className="px-3 py-2 flex items-center justify-between gap-2"
-              >
-                <div className="text-xs font-extrabold text-slate-900 truncate">
-                  #{pt.index}{' '}
-                  <span className="text-[10px] font-semibold text-slate-500">
-                    [{pt.code}]
-                  </span>{' '}
-                  {pt.name}
-                  {legDistances[idx] !== null && (
-                    <span className="text-blue-700 font-bold ml-1.5">
-                      (+{legDistances[idx]!.toFixed(1)} km)
-                    </span>
-                  )}
-                </div>
-                {pt.singleUrl && (
-                  <button
-                    type="button"
-                    onClick={() => launchExternalUrl(pt.singleUrl!)}
-                    className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-800 text-[11px] font-bold"
-                  >
-                    Мапа
-                  </button>
-                )}
-              </div>
-            ))}
-          </div>
-        </div>
-      </div>
-    );
-  };
-
   if (screen === 'menu') {
     return (
       <div className="space-y-3">
@@ -644,7 +540,11 @@ export default function CommercialistWorkspace({
         </div>
 
         {renderNoteModalWrapper()}
-        {renderFullRouteMapModal()}
+        <CelaRutaMapaModal
+          storeIds={fullRouteMapIds}
+          storeById={storeById}
+          onClose={() => setFullRouteMapIds(null)}
+        />
       </div>
     );
   }
@@ -814,7 +714,11 @@ export default function CommercialistWorkspace({
           filterStoresByCriteria={filterStoresByCriteria}
         />
         {renderNoteModalWrapper()}
-        {renderFullRouteMapModal()}
+        <CelaRutaMapaModal
+          storeIds={fullRouteMapIds}
+          storeById={storeById}
+          onClose={() => setFullRouteMapIds(null)}
+        />
       </div>
     );
   }
@@ -979,7 +883,11 @@ export default function CommercialistWorkspace({
       </div>
 
       {renderNoteModalWrapper()}
-      {renderFullRouteMapModal()}
+      <CelaRutaMapaModal
+        storeIds={fullRouteMapIds}
+        storeById={storeById}
+        onClose={() => setFullRouteMapIds(null)}
+      />
     </div>
   );
 }
