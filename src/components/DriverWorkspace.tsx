@@ -205,6 +205,8 @@ export default function DriverWorkspace({
 
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const mapInstanceRef = useRef<any>(null);
+  const markersLayerRef = useRef<any>(null);
+  const lastFetchedIdsRef = useRef<string>('');
 
   useEffect(() => {
     setNavBatchIndex(0);
@@ -761,7 +763,14 @@ export default function DriverWorkspace({
   );
 
   useEffect(() => {
-    if (!stableMapIdsKey) return;
+    if (!stableMapIdsKey) {
+      lastFetchedIdsRef.current = '';
+      setIsResolvingMapLinks(false);
+      return;
+    }
+    if (lastFetchedIdsRef.current === stableMapIdsKey) return;
+    lastFetchedIdsRef.current = stableMapIdsKey;
+
     const ids = stableMapIdsKey.split('||');
     let cancelled = false;
     setIsResolvingMapLinks(true);
@@ -781,7 +790,7 @@ export default function DriverWorkspace({
     return () => {
       cancelled = true;
     };
-  }, [stableMapIdsKey, storeById]);
+  }, [stableMapIdsKey]);
 
   const mapPoints = useMemo(() => {
     if (!stableMapIdsKey) return [];
@@ -808,8 +817,23 @@ export default function DriverWorkspace({
     });
   }, [stableMapIdsKey, storeById, resolvedShortUrls]);
 
+  const pointsSignature = useMemo(
+    () =>
+      mapPoints
+        .map((p) =>
+          p.coords ? `${p.index}:${p.coords.lat.toFixed(5)},${p.coords.lng.toFixed(5)}` : ''
+        )
+        .filter(Boolean)
+        .join(';'),
+    [mapPoints]
+  );
+
   useEffect(() => {
     if (!stableMapIdsKey) {
+      if (markersLayerRef.current) {
+        markersLayerRef.current.clearLayers();
+        markersLayerRef.current = null;
+      }
       if (mapInstanceRef.current) {
         mapInstanceRef.current.off();
         mapInstanceRef.current.remove();
@@ -845,15 +869,13 @@ export default function DriverWorkspace({
             maxZoom: 19,
           }).addTo(map);
           mapInstanceRef.current = map;
+          markersLayerRef.current = L.layerGroup().addTo(map);
         }
 
         const map = mapInstanceRef.current;
-
-        map.eachLayer((layer: any) => {
-          if (layer instanceof L.Marker || layer instanceof L.Polyline) {
-            map.removeLayer(layer);
-          }
-        });
+        const layerGroup = markersLayerRef.current || L.layerGroup().addTo(map);
+        markersLayerRef.current = layerGroup;
+        layerGroup.clearLayers();
 
         mapPoints.forEach((pt) => {
           if (!pt.coords) return;
@@ -865,7 +887,7 @@ export default function DriverWorkspace({
           });
 
           L.marker([pt.coords.lat, pt.coords.lng], { icon: badge })
-            .addTo(map)
+            .addTo(layerGroup)
             .bindPopup(
               `<strong>#${pt.index} [${pt.code}] ${pt.name}</strong><br/>${pt.city}`
             );
@@ -876,7 +898,7 @@ export default function DriverWorkspace({
             color: '#2563eb',
             weight: 4,
             opacity: 0.9,
-          }).addTo(map);
+          }).addTo(layerGroup);
           map.fitBounds(polyline.getBounds(), {
             padding: [32, 32],
             animate: false,
@@ -892,7 +914,7 @@ export default function DriverWorkspace({
     return () => {
       cancelled = true;
     };
-  }, [stableMapIdsKey, mapPoints]);
+  }, [stableMapIdsKey, pointsSignature]);
 
   const fullRouteModal = fullRouteMapIds ? (
     <div
