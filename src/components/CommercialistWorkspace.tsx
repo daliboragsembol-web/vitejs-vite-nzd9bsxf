@@ -823,22 +823,26 @@ export default function CommercialistWorkspace({
           coords: { lat: number; lng: number };
         }>;
 
-        const center =
+        const center: [number, number] =
           validPts.length > 0
             ? [validPts[0].coords.lat, validPts[0].coords.lng]
             : [41.6086, 21.7453];
 
         const map = L.map(mapContainerRef.current, {
           zoomControl: true,
+          preferCanvas: true,
           fadeAnimation: false,
           zoomAnimation: false,
           markerZoomAnimation: false,
-        }).setView(center as [number, number], validPts.length > 0 ? 12 : 8);
+          inertia: false,
+        }).setView(center, validPts.length > 0 ? 12 : 8, { animate: false });
         mapInstanceRef.current = map;
 
         L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
           attribution: '&copy; OpenStreetMap',
           maxZoom: 19,
+          updateWhenZooming: false,
+          updateWhenIdle: true,
         }).addTo(map);
 
         if (validPts.length > 0) {
@@ -849,18 +853,21 @@ export default function CommercialistWorkspace({
           L.polyline(latLngs, {
             color: '#2563eb',
             weight: 4,
-            opacity: 0.85,
+            opacity: 0.9,
           }).addTo(map);
 
           validPts.forEach((pt) => {
             const markerIcon = L.divIcon({
-              className: 'custom-route-pin',
-              html: `<div style="background:#1d4ed8;color:#fff;border:2px solid #fff;border-radius:999px;width:26px;height:26px;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:12px;box-shadow:0 2px 6px rgba(0,0,0,0.35);">${pt.index}</div>`,
+              className: '',
+              html: `<div style="background:#1d4ed8;color:#fff;border:2px solid #fff;border-radius:999px;width:26px;height:26px;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:12px;box-shadow:0 2px 6px rgba(0,0,0,0.35);user-select:none;pointer-events:auto;">${pt.index}</div>`,
               iconSize: [26, 26],
               iconAnchor: [13, 13],
             });
 
-            L.marker([pt.coords.lat, pt.coords.lng], { icon: markerIcon })
+            L.marker([pt.coords.lat, pt.coords.lng], {
+              icon: markerIcon,
+              interactive: true,
+            })
               .addTo(map)
               .bindPopup(
                 `<b>#${pt.index} [${pt.code}] ${pt.name}</b><br/>${pt.city || ''}`
@@ -874,6 +881,8 @@ export default function CommercialistWorkspace({
             });
           }
         }
+
+        map.invalidateSize({ animate: false });
       })
       .catch(() => {
         // Игнорирај ако нема интернет за мапа
