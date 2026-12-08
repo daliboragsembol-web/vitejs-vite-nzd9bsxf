@@ -5,6 +5,85 @@ import {
 } from '../predlog-ruta/predlogRuta';
 
 export const ROUTE_CHUNK_SIZE = 9;
+export const RESOLVED_CACHE_KEY = 'comm_resolved_short_urls_v1';
+
+export function loadShortUrlCache(): Record<
+  string,
+  { lat: number; lng: number }
+> {
+  if (typeof localStorage === 'undefined') return {};
+  try {
+    const raw = localStorage.getItem(RESOLVED_CACHE_KEY);
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+}
+
+export function saveShortUrlCache(
+  cache: Record<string, { lat: number; lng: number }>
+): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    localStorage.setItem(RESOLVED_CACHE_KEY, JSON.stringify(cache));
+  } catch {
+    // игнорирај
+  }
+}
+
+export function getCachedShortUrlCoords(
+  rawLoc: string
+): { lat: number; lng: number } | null {
+  const loc = String(rawLoc || '').trim();
+  if (!loc) return null;
+  const cache = loadShortUrlCache();
+  const hit = cache?.[loc];
+  if (
+    hit &&
+    typeof hit.lat === 'number' &&
+    typeof hit.lng === 'number' &&
+    Number.isFinite(hit.lat) &&
+    Number.isFinite(hit.lng)
+  ) {
+    return { lat: hit.lat, lng: hit.lng };
+  }
+  return null;
+}
+
+export async function resolveMissingShortUrls(
+  storeIds: string[],
+  storeById: Map<string, StoreRecord>
+): Promise<void> {
+  const cache = loadShortUrlCache();
+  const toResolve = new Set<string>();
+
+  storeIds.forEach((id) => {
+    const st: any = storeById.get(String(id));
+    if (!st || parseLatLng(st)) return;
+    const loc = String(st.location || '').trim();
+    if (loc.startsWith('http') && !cache[loc]) {
+      toResolve.add(loc);
+    }
+  });
+
+  if (toResolve.size === 0) return;
+
+  try {
+    const resp = await fetch('/api/resolve-maps', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ urls: Array.from(toResolve) }),
+    });
+    if (!resp.ok) return;
+    const data = await resp.json();
+    const incoming = data?.results || {};
+    if (Object.keys(incoming).length > 0) {
+      saveShortUrlCache({ ...cache, ...incoming });
+    }
+  } catch {
+    // игнорирај
+  }
+}
 
 export function getStoreWaypointString(
   storeId: string,
@@ -19,19 +98,29 @@ export function getStoreWaypointString(
   }
 
   const loc = String(st.location || '').trim();
+  const cachedCoords = getCachedShortUrlCoords(loc);
+  if (cachedCoords) {
+    return `${cachedCoords.lat},${cachedCoords.lng}`;
+  }
+
   if (loc) {
     if (loc.startsWith('http://') || loc.startsWith('https://')) {
       const extracted = extractCoordsOrQueryFromMapsUrl(loc);
       if (extracted) return extracted;
-    } else {
-      return loc;
+      return '';
     }
+    return loc;
   }
 
-  return [st.address, st.name, st.city || st.route, 'North Macedonia']
-    .map((x) => String(x || '').trim())
-    .filter(Boolean)
-    .join(', ');
+  const place = String(st.city || st.address || '').trim();
+  if (place) {
+    return [st.name, place, 'North Macedonia']
+      .map((x) => String(x || '').trim())
+      .filter(Boolean)
+      .join(', ');
+  }
+
+  return '';
 }
 
 export function buildSingleStopMapsUrl(
@@ -45,10 +134,19 @@ export function buildSingleStopMapsUrl(
       `${coords.lat},${coords.lng}`
     )}&travelmode=driving`;
   }
+
   const loc = String(st?.location || '').trim();
+  const cachedCoords = getCachedShortUrlCoords(loc);
+  if (cachedCoords) {
+    return `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(
+      `${cachedCoords.lat},${cachedCoords.lng}`
+    )}&travelmode=driving`;
+  }
+
   if (loc.startsWith('http://') || loc.startsWith('https://')) {
     return loc;
   }
+
   const target = getStoreWaypointString(storeId, storeById);
   if (!target) return '';
   return `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(
