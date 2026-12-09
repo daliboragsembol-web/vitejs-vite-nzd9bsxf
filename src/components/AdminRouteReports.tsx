@@ -8,6 +8,8 @@ import {
   Users,
   Eye,
   X,
+  CheckCircle2,
+  LocateFixed,
 } from 'lucide-react';
 import type { StoreRecord } from '../types/store';
 
@@ -27,6 +29,12 @@ export interface RouteActivityLogEntry {
   legDistanceKm?: number;
   isOnPlannedRoute?: boolean;
   status?: string;
+  buttonOutcome?: 'completed_order' | 'passed_no_order' | 'not_passed';
+  reasonLabel?: string;
+  privateAdminNote?: string;
+  oldLocation?: string;
+  newLocation?: string;
+  locationChangedAt?: string;
 }
 
 interface AdminRouteReportsProps {
@@ -55,6 +63,21 @@ interface EnrichedStopRow {
   departedAt: string;
   coordsText: string;
   status: string;
+  buttonOutcome?: 'completed_order' | 'passed_no_order' | 'not_passed';
+  reasonLabel?: string;
+  privateAdminNote?: string;
+  hasGpsProximity?: boolean;
+}
+
+interface LocationChangeRow {
+  id: string;
+  dateKey: string;
+  timeText: string;
+  username: string;
+  storeCode: string;
+  storeName: string;
+  oldLocation: string;
+  newLocation: string;
 }
 
 interface UserSummaryRow {
@@ -68,6 +91,15 @@ interface UserSummaryRow {
   unplannedStopsCount: number;
   overThresholdCount: number;
   stops: EnrichedStopRow[];
+  buttonTotalPlanned: number;
+  buttonPassedCount: number;
+  buttonPassedWithOrder: number;
+  buttonPassedWithoutOrder: number;
+  buttonNotPassedCount: number;
+  buttonSuccessPct: number;
+  gpsPassedCount: number;
+  gpsSuccessPct: number;
+  locationChanges: LocationChangeRow[];
 }
 
 function getYesterdayDateKey(): string {
@@ -120,6 +152,20 @@ function calcDistanceKm(
   return 2 * R * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h));
 }
 
+function extractStoreLatLng(st: any): { lat: number; lng: number } | null {
+  if (!st) return null;
+  if (typeof st.lat === 'number' && typeof st.lng === 'number') {
+    return { lat: st.lat, lng: st.lng };
+  }
+  const raw = String(st.location || st.coords || st.coordinates || '').trim();
+  const m = raw.match(/(-?\d{1,2}\.\d+)\s*,\s*(-?\d{1,3}\.\d+)/);
+  if (!m) return null;
+  const lat = Number.parseFloat(m[1]);
+  const lng = Number.parseFloat(m[2]);
+  if (Number.isNaN(lat) || Number.isNaN(lng)) return null;
+  return { lat, lng };
+}
+
 export default function AdminRouteReports({
   stores = [],
   activityLogs = [],
@@ -135,6 +181,9 @@ export default function AdminRouteReports({
   const [customMinInput, setCustomMinInput] = useState<string>('');
   const [onlyUnplannedStops, setOnlyUnplannedStops] = useState<boolean>(false);
   const [detailModalUser, setDetailModalUser] = useState<string | null>(null);
+  const [locationsModalUser, setLocationsModalUser] = useState<string | null>(
+    null
+  );
 
   const storeMap = useMemo(() => {
     const map = new Map<string, any>();
@@ -173,14 +222,14 @@ export default function AdminRouteReports({
     return minStopMinutes;
   }, [customMinInput, minStopMinutes]);
 
-  const normalizedLogs = useMemo(() => {
+  const filteredRawLogs = useMemo(() => {
     const raw = Array.isArray(activityLogs) ? activityLogs : [];
     const from = dateFrom || yesterday;
     const to = dateTo || from;
     const minD = from <= to ? from : to;
     const maxD = from <= to ? to : from;
 
-    const filteredByDateAndUser = raw.filter((entry) => {
+    return raw.filter((entry) => {
       if (!entry?.dateKey) return false;
       if (entry.dateKey < minD || entry.dateKey > maxD) return false;
 
@@ -202,9 +251,54 @@ export default function AdminRouteReports({
       }
       return true;
     });
+  }, [activityLogs, dateFrom, dateTo, yesterday, roleFilter, selectedUser]);
+
+  const locationChangesByUser = useMemo(() => {
+    const map = new Map<string, LocationChangeRow[]>();
+
+    filteredRawLogs.forEach((item) => {
+      const isLocChange =
+        item.status === 'Ажурирана локација' ||
+        Boolean(item.oldLocation && item.newLocation);
+      if (!isLocChange) return;
+
+      const dt = item.locationChangedAt ? new Date(item.locationChangedAt) : null;
+      const timeText =
+        dt && !Number.isNaN(dt.getTime())
+          ? dt.toLocaleTimeString('mk-MK', {
+              hour: '2-digit',
+              minute: '2-digit',
+            })
+          : item.arrivedAt || '—';
+
+      const row: LocationChangeRow = {
+        id: item.id,
+        dateKey: item.dateKey,
+        timeText,
+        username: item.username,
+        storeCode: item.storeCode || '—',
+        storeName: item.storeName || 'Дуќан',
+        oldLocation: item.oldLocation || 'Нема стара локација',
+        newLocation: item.newLocation || 'Нема нова локација',
+      };
+
+      const list = map.get(item.username) || [];
+      list.push(row);
+      map.set(item.username, list);
+    });
+
+    return map;
+  }, [filteredRawLogs]);
+
+  const normalizedLogs = useMemo(() => {
+    const regularLogs = filteredRawLogs.filter(
+      (item) =>
+        item.status !== 'Ажурирана локација' &&
+        !(item.oldLocation && item.newLocation)
+    );
 
     const grouped = new Map<string, RouteActivityLogEntry[]>();
-    filteredByDateAndUser.forEach((item) => {
+    regularLogs.forEach((item) => {
       const key = `${item.dateKey}|${item.username}`;
       const list = grouped.get(key) || [];
       list.push(item);
@@ -233,6 +327,12 @@ export default function AdminRouteReports({
         if (currCoords) {
           prevCoords = currCoords;
         }
+
+        const storeCoords = extractStoreLatLng(linkedStore);
+        const hasGpsProximity =
+          currCoords && storeCoords
+            ? calcDistanceKm(currCoords, storeCoords) <= 0.25
+            : Boolean(currCoords && (item.durationMinutes || 0) > 0);
 
         const isPlanned =
           typeof item.isOnPlannedRoute === 'boolean'
@@ -265,20 +365,16 @@ export default function AdminRouteReports({
             ? `${currCoords.lat.toFixed(4)}, ${currCoords.lng.toFixed(4)}`
             : 'Нема GPS',
           status: item.status || (isPlanned ? 'Во рута' : 'Надвор од рута'),
+          buttonOutcome: item.buttonOutcome,
+          reasonLabel: item.reasonLabel,
+          privateAdminNote: item.privateAdminNote,
+          hasGpsProximity,
         });
       });
     });
 
     return enriched;
-  }, [
-    activityLogs,
-    dateFrom,
-    dateTo,
-    yesterday,
-    roleFilter,
-    selectedUser,
-    storeMap,
-  ]);
+  }, [filteredRawLogs, storeMap]);
 
   const displayedRows = useMemo(() => {
     const rows = normalizedLogs.filter((r) => {
@@ -300,8 +396,6 @@ export default function AdminRouteReports({
   const userSummaries = useMemo<UserSummaryRow[]>(() => {
     const byUser = new Map<string, UserSummaryRow>();
 
-    // Прво ги додаваме корисниците што одговараат на избраната улога/корисник
-    // за да се гледаат и оние со 0 записи во избраниот период
     availableUsers.forEach((u) => {
       if (u.role !== 'driver' && u.role !== 'commercialist') return;
       if (roleFilter === 'all_drivers' && u.role !== 'driver') return;
@@ -311,6 +405,7 @@ export default function AdminRouteReports({
         if (!selectedUser || u.username !== selectedUser) return;
       }
 
+      const locChanges = locationChangesByUser.get(u.username) || [];
       byUser.set(u.username, {
         username: u.username,
         role: u.role as 'driver' | 'commercialist',
@@ -322,10 +417,20 @@ export default function AdminRouteReports({
         unplannedStopsCount: 0,
         overThresholdCount: 0,
         stops: [],
+        buttonTotalPlanned: 0,
+        buttonPassedCount: 0,
+        buttonPassedWithOrder: 0,
+        buttonPassedWithoutOrder: 0,
+        buttonNotPassedCount: 0,
+        buttonSuccessPct: 0,
+        gpsPassedCount: 0,
+        gpsSuccessPct: 0,
+        locationChanges: locChanges,
       });
     });
 
     displayedRows.forEach((row) => {
+      const locChanges = locationChangesByUser.get(row.username) || [];
       const existing = byUser.get(row.username) || {
         username: row.username,
         role: row.role,
@@ -337,6 +442,15 @@ export default function AdminRouteReports({
         unplannedStopsCount: 0,
         overThresholdCount: 0,
         stops: [],
+        buttonTotalPlanned: 0,
+        buttonPassedCount: 0,
+        buttonPassedWithOrder: 0,
+        buttonPassedWithoutOrder: 0,
+        buttonNotPassedCount: 0,
+        buttonSuccessPct: 0,
+        gpsPassedCount: 0,
+        gpsSuccessPct: 0,
+        locationChanges: locChanges,
       };
 
       existing.totalKm = Number((existing.totalKm + row.distanceKm).toFixed(1));
@@ -344,9 +458,25 @@ export default function AdminRouteReports({
       existing.stopsCount += 1;
       if (row.isOnPlannedRoute) {
         existing.plannedStopsCount += 1;
+        existing.buttonTotalPlanned += 1;
+
+        if (row.buttonOutcome === 'completed_order') {
+          existing.buttonPassedWithOrder += 1;
+          existing.buttonPassedCount += 1;
+        } else if (row.buttonOutcome === 'passed_no_order') {
+          existing.buttonPassedWithoutOrder += 1;
+          existing.buttonPassedCount += 1;
+        } else if (row.buttonOutcome === 'not_passed') {
+          existing.buttonNotPassedCount += 1;
+        }
+
+        if (row.hasGpsProximity) {
+          existing.gpsPassedCount += 1;
+        }
       } else {
         existing.unplannedStopsCount += 1;
       }
+
       if (effectiveThreshold > 0 && row.durationMinutes > effectiveThreshold) {
         existing.overThresholdCount += 1;
       }
@@ -355,11 +485,25 @@ export default function AdminRouteReports({
     });
 
     return Array.from(byUser.values())
-      .map((item) => ({
-        ...item,
-        estimatedDrivingMin:
-          item.totalKm > 0 ? Math.round((item.totalKm / 40) * 60) : 0,
-      }))
+      .map((item) => {
+        const denom = Math.max(1, item.buttonTotalPlanned);
+        const buttonSuccessPct =
+          item.buttonTotalPlanned > 0
+            ? Number(((item.buttonPassedCount / denom) * 100).toFixed(1))
+            : 0;
+        const gpsSuccessPct =
+          item.buttonTotalPlanned > 0
+            ? Number(((item.gpsPassedCount / denom) * 100).toFixed(1))
+            : 0;
+
+        return {
+          ...item,
+          estimatedDrivingMin:
+            item.totalKm > 0 ? Math.round((item.totalKm / 40) * 60) : 0,
+          buttonSuccessPct,
+          gpsSuccessPct,
+        };
+      })
       .sort((a, b) => a.username.localeCompare(b.username));
   }, [
     availableUsers,
@@ -367,6 +511,7 @@ export default function AdminRouteReports({
     selectedUser,
     displayedRows,
     effectiveThreshold,
+    locationChangesByUser,
   ]);
 
   const activeModalUserSummary = useMemo(() => {
@@ -375,6 +520,13 @@ export default function AdminRouteReports({
       userSummaries.find((u) => u.username === detailModalUser) || null
     );
   }, [detailModalUser, userSummaries]);
+
+  const activeLocationsModalUser = useMemo(() => {
+    if (!locationsModalUser) return null;
+    return (
+      userSummaries.find((u) => u.username === locationsModalUser) || null
+    );
+  }, [locationsModalUser, userSummaries]);
 
   const summary = useMemo(() => {
     const totalKm = displayedRows.reduce((acc, r) => acc + r.distanceKm, 0);
@@ -393,6 +545,10 @@ export default function AdminRouteReports({
         ? displayedRows.filter((r) => r.durationMinutes > effectiveThreshold)
             .length
         : 0;
+    const totalLocChanges = Array.from(locationChangesByUser.values()).reduce(
+      (acc, list) => acc + list.length,
+      0
+    );
 
     return {
       totalKm: Number(totalKm.toFixed(1)),
@@ -402,8 +558,13 @@ export default function AdminRouteReports({
       plannedCount,
       unplannedCount,
       overThresholdCount,
+      totalLocChanges,
     };
-  }, [displayedRows, effectiveThreshold]);
+  }, [
+    displayedRows,
+    effectiveThreshold,
+    locationChangesByUser,
+  ]);
 
   const handleExportCsvForExcel = () => {
     const escapeCsv = (val: string | number) => {
@@ -419,6 +580,11 @@ export default function AdminRouteReports({
       'Застанати точки',
       'Во рута',
       'Надвор од рута',
+      'Копчиња поминати',
+      'Копчиња %',
+      'GPS поминати',
+      'GPS %',
+      'Сменети локации',
       'Време возење (мин)',
       'Стоење во место (мин)',
     ];
@@ -436,6 +602,7 @@ export default function AdminRouteReports({
       'Растојание (km)',
       'GPS Координати',
       'Статус',
+      'Останато (админ текст)',
     ];
 
     const lines = [
@@ -449,6 +616,11 @@ export default function AdminRouteReports({
           u.stopsCount,
           u.plannedStopsCount,
           u.unplannedStopsCount,
+          `${u.buttonPassedCount}/${u.buttonTotalPlanned}`,
+          `${u.buttonSuccessPct}%`,
+          `${u.gpsPassedCount}/${u.buttonTotalPlanned}`,
+          `${u.gpsSuccessPct}%`,
+          u.locationChanges.length,
           u.estimatedDrivingMin,
           u.totalStopMin,
         ]
@@ -472,6 +644,7 @@ export default function AdminRouteReports({
           r.distanceKm,
           r.coordsText,
           r.status,
+          r.privateAdminNote || '',
         ]
           .map(escapeCsv)
           .join(';')
@@ -498,11 +671,12 @@ export default function AdminRouteReports({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 className="text-base font-extrabold text-slate-900">
-              Извештаи за рути, возење и стоење
+              Извештаи за рути, возење, стоење и комерцијалисти
             </h2>
             <p className="text-xs text-slate-500">
               По дифолт прикажува вчерашен ден ({yesterday}). Поддржува преглед
-              по корисник, подетално по точки, праг на минути и извоз во Excel.
+              по корисник, двоен извештај (копчиња vs. GPS), сменети локации и
+              извоз во Excel.
             </p>
           </div>
 
@@ -516,7 +690,6 @@ export default function AdminRouteReports({
           </button>
         </div>
 
-        {/* Брзи копчиња за датум */}
         <div className="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
@@ -561,7 +734,6 @@ export default function AdminRouteReports({
           </button>
         </div>
 
-        {/* Датум од-до, корисници и праг на минути */}
         <div className="grid grid-cols-1 md:grid-cols-4 gap-2.5">
           <div>
             <label className="block text-xs font-bold text-slate-700 mb-1">
@@ -677,7 +849,7 @@ export default function AdminRouteReports({
         </div>
       </div>
 
-      {/* Збирен преглед горе за сите избрани */}
+      {/* Збирен преглед горе */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5">
         <div className="bg-white rounded-2xl border border-slate-200 p-3 shadow-sm">
           <div className="flex items-center gap-1.5 text-xs font-bold text-slate-500">
@@ -722,26 +894,29 @@ export default function AdminRouteReports({
         <div className="bg-white rounded-2xl border border-slate-200 p-3 shadow-sm">
           <div className="flex items-center gap-1.5 text-xs font-bold text-slate-500">
             <AlertTriangle className="w-3.5 h-3.5 text-amber-600" />
-            Над избран праг
+            {effectiveThreshold > 0
+              ? 'Над избран праг'
+              : 'Сменети локации'}
           </div>
           <div className="mt-1 text-lg font-extrabold text-slate-900">
-            {effectiveThreshold > 0 ? summary.overThresholdCount : '—'}
+            {effectiveThreshold > 0
+              ? summary.overThresholdCount
+              : summary.totalLocChanges}
           </div>
           <div className="text-[11px] text-slate-500">
             {effectiveThreshold > 0
               ? `Задржувања над ${effectiveThreshold} мин`
-              : 'Одбери минути за праг'}
+              : 'Во избраниот период'}
           </div>
         </div>
       </div>
 
-      {/* Главен преглед по шофер / комерцијалист со копче Подетално */}
+      {/* Преглед по корисник */}
       <div className="bg-white rounded-2xl border border-slate-200 p-3.5 space-y-2.5 shadow-sm">
         <div className="flex items-center justify-between gap-2">
           <div className="text-xs font-extrabold text-slate-800 inline-flex items-center gap-1.5">
             <Users className="w-4 h-4 text-indigo-600" />
-            Детален преглед на локации и задржувања — по корисник (
-            {userSummaries.length})
+            Преглед по корисник ({userSummaries.length})
           </div>
         </div>
 
@@ -759,97 +934,214 @@ export default function AdminRouteReports({
             {userSummaries.map((u) => (
               <div
                 key={u.username}
-                className="p-3 bg-white hover:bg-slate-50/70 transition flex flex-col md:flex-row md:items-center md:justify-between gap-3"
+                className="p-3 bg-white hover:bg-slate-50/70 transition space-y-2.5"
               >
-                {/* Име и улога */}
-                <div className="min-w-[160px]">
-                  <div className="flex items-center gap-2">
-                    <span className="text-sm font-extrabold text-slate-900">
-                      {u.username}
-                    </span>
-                    <span
-                      className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full ${
-                        u.role === 'driver'
-                          ? 'bg-blue-100 text-blue-800'
-                          : 'bg-emerald-100 text-emerald-800'
-                      }`}
-                    >
-                      {u.role === 'driver' ? 'Шофер' : 'Комерцијалист'}
-                    </span>
-                  </div>
-                  <div className="text-[11px] text-slate-500 mt-0.5">
-                    Период: {dateFrom || yesterday} – {dateTo || yesterday}
-                  </div>
-                </div>
-
-                {/* 4 Главни карактеристики */}
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 flex-1">
-                  <div className="rounded-xl bg-slate-50 border border-slate-200/80 px-2.5 py-1.5">
-                    <div className="text-[10px] font-bold text-slate-500">
-                      Поминати km
-                    </div>
-                    <div className="text-xs font-extrabold text-slate-900">
-                      {u.totalKm} km
-                    </div>
-                  </div>
-
-                  <div className="rounded-xl bg-slate-50 border border-slate-200/80 px-2.5 py-1.5">
-                    <div className="text-[10px] font-bold text-slate-500">
-                      Застанати точки
-                    </div>
-                    <div className="text-xs font-extrabold text-slate-900">
-                      {u.stopsCount}{' '}
-                      <span className="text-[10px] font-semibold text-slate-500">
-                        ({u.plannedStopsCount} рута /{' '}
-                        <span className="text-amber-700">
-                          {u.unplannedStopsCount} надвор
-                        </span>
-                        )
+                <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
+                  <div className="min-w-[160px]">
+                    <div className="flex items-center gap-2">
+                      <span className="text-sm font-extrabold text-slate-900">
+                        {u.username}
+                      </span>
+                      <span
+                        className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full ${
+                          u.role === 'driver'
+                            ? 'bg-blue-100 text-blue-800'
+                            : 'bg-emerald-100 text-emerald-800'
+                        }`}
+                      >
+                        {u.role === 'driver' ? 'Шофер' : 'Комерцијалист'}
                       </span>
                     </div>
-                  </div>
-
-                  <div className="rounded-xl bg-slate-50 border border-slate-200/80 px-2.5 py-1.5">
-                    <div className="text-[10px] font-bold text-slate-500">
-                      Време возење
-                    </div>
-                    <div className="text-xs font-extrabold text-slate-900">
-                      {formatMinutesToDuration(u.estimatedDrivingMin)}
+                    <div className="text-[11px] text-slate-500 mt-0.5">
+                      Период: {dateFrom || yesterday} – {dateTo || yesterday}
                     </div>
                   </div>
 
-                  <div className="rounded-xl bg-slate-50 border border-slate-200/80 px-2.5 py-1.5">
-                    <div className="text-[10px] font-bold text-slate-500">
-                      Стоење во место
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 flex-1">
+                    <div className="rounded-xl bg-slate-50 border border-slate-200/80 px-2.5 py-1.5">
+                      <div className="text-[10px] font-bold text-slate-500">
+                        Поминати km
+                      </div>
+                      <div className="text-xs font-extrabold text-slate-900">
+                        {u.totalKm} km
+                      </div>
                     </div>
-                    <div className="text-xs font-extrabold text-slate-900">
-                      {formatMinutesToDuration(u.totalStopMin)}
+
+                    <div className="rounded-xl bg-slate-50 border border-slate-200/80 px-2.5 py-1.5">
+                      <div className="text-[10px] font-bold text-slate-500">
+                        Застанати точки
+                      </div>
+                      <div className="text-xs font-extrabold text-slate-900">
+                        {u.stopsCount}{' '}
+                        <span className="text-[10px] font-semibold text-slate-500">
+                          ({u.plannedStopsCount} рута /{' '}
+                          <span className="text-amber-700">
+                            {u.unplannedStopsCount} надвор
+                          </span>
+                          )
+                        </span>
+                      </div>
                     </div>
+
+                    <div className="rounded-xl bg-slate-50 border border-slate-200/80 px-2.5 py-1.5">
+                      <div className="text-[10px] font-bold text-slate-500">
+                        Време возење
+                      </div>
+                      <div className="text-xs font-extrabold text-slate-900">
+                        {formatMinutesToDuration(u.estimatedDrivingMin)}
+                      </div>
+                    </div>
+
+                    <div className="rounded-xl bg-slate-50 border border-slate-200/80 px-2.5 py-1.5">
+                      <div className="text-[10px] font-bold text-slate-500">
+                        Стоење во место
+                      </div>
+                      <div className="text-xs font-extrabold text-slate-900">
+                        {formatMinutesToDuration(u.totalStopMin)}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="shrink-0 flex flex-wrap items-center justify-end gap-1.5">
+                    {u.role === 'commercialist' && (
+                      <button
+                        type="button"
+                        onClick={() => setLocationsModalUser(u.username)}
+                        className="px-3 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-950 border border-amber-200 text-xs font-extrabold inline-flex items-center gap-1"
+                      >
+                        <MapPin className="w-3.5 h-3.5 text-amber-700" />
+                        Локации ({u.locationChanges.length}) • Подетално
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => setDetailModalUser(u.username)}
+                      className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold inline-flex items-center gap-1.5 shadow-sm"
+                    >
+                      <Eye className="w-3.5 h-3.5" />
+                      Подетално ({u.stops.length})
+                    </button>
                   </div>
                 </div>
 
-                {/* Копче Подетално */}
-                <div className="shrink-0 flex items-center justify-end">
-                  <button
-                    type="button"
-                    onClick={() => setDetailModalUser(u.username)}
-                    className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold inline-flex items-center gap-1.5 shadow-sm"
-                  >
-                    <Eye className="w-3.5 h-3.5" />
-                    Подетално ({u.stops.length})
-                  </button>
-                </div>
+                {u.role === 'commercialist' && (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2 pt-1">
+                    <div className="rounded-xl border border-emerald-200 bg-emerald-50/40 p-2.5 space-y-1">
+                      <div className="flex items-center justify-between text-xs font-extrabold text-emerald-950">
+                        <span className="inline-flex items-center gap-1">
+                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700" />
+                          Извештај 1 — Копчиња (Зелено / Црвено)
+                        </span>
+                        <span>
+                          {u.buttonPassedCount} од {u.buttonTotalPlanned} (
+                          {u.buttonSuccessPct}%)
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-emerald-900">
+                        Со нарачка (зелено): <b>{u.buttonPassedWithOrder}</b> •
+                        Без нарачка со причина: <b>{u.buttonPassedWithoutOrder}</b>{' '}
+                        • Непоминати: <b>{u.buttonNotPassedCount}</b>
+                      </div>
+                    </div>
+
+                    <div className="rounded-xl border border-blue-200 bg-blue-50/40 p-2.5 space-y-1">
+                      <div className="flex items-center justify-between text-xs font-extrabold text-blue-950">
+                        <span className="inline-flex items-center gap-1">
+                          <LocateFixed className="w-3.5 h-3.5 text-blue-700" />
+                          Извештај 2 — Посета по GPS
+                        </span>
+                        <span>
+                          {u.gpsPassedCount} од {u.buttonTotalPlanned} (
+                          {u.gpsSuccessPct}%)
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-blue-900">
+                        Потврдено GPS присуство на локација во однос на
+                        дуќаните за периодот.
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
             ))}
           </div>
         )}
       </div>
 
+      {/* Модал Подетално за сменети локации */}
+      {activeLocationsModalUser && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-3 md:p-6">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-xl max-w-2xl w-full max-h-[85vh] flex flex-col overflow-hidden">
+            <div className="px-4 py-3.5 border-b border-slate-200 flex items-center justify-between gap-3 bg-amber-50/70">
+              <div>
+                <h3 className="text-base font-extrabold text-slate-900">
+                  Сменети локации: {activeLocationsModalUser.username} (
+                  {activeLocationsModalUser.locationChanges.length})
+                </h3>
+                <p className="text-xs text-slate-600">
+                  Период: {dateFrom || yesterday} – {dateTo || yesterday}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setLocationsModalUser(null)}
+                className="p-2 rounded-xl bg-white hover:bg-slate-100 border border-slate-200 text-slate-700"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-4 overflow-y-auto space-y-2">
+              {activeLocationsModalUser.locationChanges.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-slate-200 p-6 text-center text-xs text-slate-600">
+                  Нема евидентирани сменети локации за избраниот период.
+                </div>
+              ) : (
+                <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden">
+                  {activeLocationsModalUser.locationChanges.map((loc) => (
+                    <div
+                      key={loc.id}
+                      className="p-3 bg-white space-y-1 text-xs"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-extrabold text-slate-900">
+                          [{loc.storeCode}] {loc.storeName}
+                        </span>
+                        <span className="text-[11px] font-bold text-slate-600">
+                          Датум: <b>{loc.dateKey}</b> • Време:{' '}
+                          <b>{loc.timeText}</b>
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-slate-600">
+                        Стара локација: <b>{loc.oldLocation}</b>
+                      </div>
+                      <div className="text-[11px] text-emerald-800">
+                        Нова локација: <b>{loc.newLocation}</b>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="px-4 py-3 border-t border-slate-200 bg-slate-50 flex items-center justify-end">
+              <button
+                type="button"
+                onClick={() => setLocationsModalUser(null)}
+                className="px-4 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-900 text-white text-xs font-extrabold"
+              >
+                Затвори
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Прозорец (Модал) Подетално за избран корисник */}
       {activeModalUserSummary && (
         <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-3 md:p-6">
           <div className="bg-white rounded-2xl border border-slate-200 shadow-xl max-w-3xl w-full max-h-[88vh] flex flex-col overflow-hidden">
-            {/* Заглавие на прозорецот */}
             <div className="px-4 py-3.5 border-b border-slate-200 flex items-center justify-between gap-3 bg-slate-50">
               <div>
                 <div className="flex items-center gap-2">
@@ -895,7 +1187,6 @@ export default function AdminRouteReports({
               </button>
             </div>
 
-            {/* Листа на секоја точка посебно */}
             <div className="p-4 overflow-y-auto space-y-2">
               {activeModalUserSummary.stops.length === 0 ? (
                 <div className="rounded-xl border border-dashed border-slate-200 p-6 text-center text-xs text-slate-600">
@@ -923,16 +1214,16 @@ export default function AdminRouteReports({
                               {stop.storeCode}
                             </span>
                           )}
-                          {stop.isOnPlannedRoute ? (
-                            <span className="text-[10px] font-extrabold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800">
-                              Во рута
-                            </span>
-                          ) : (
-                            <span className="text-[10px] font-extrabold px-1.5 py-0.5 rounded bg-amber-200 text-amber-950">
-                              Надвор од рута (необележано)
-                            </span>
-                          )}
+                          <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-blue-50 text-blue-800">
+                            {stop.status}
+                          </span>
                         </div>
+
+                        {stop.privateAdminNote && (
+                          <div className="text-[11px] font-bold text-amber-900">
+                            Останато (само извештај): {stop.privateAdminNote}
+                          </div>
+                        )}
 
                         <div className="text-[11px] text-slate-600">
                           Датум: <b>{stop.dateKey}</b> • Време:{' '}
@@ -964,7 +1255,6 @@ export default function AdminRouteReports({
               )}
             </div>
 
-            {/* Долен дел на прозорецот */}
             <div className="px-4 py-3 border-t border-slate-200 bg-slate-50 flex items-center justify-end">
               <button
                 type="button"
