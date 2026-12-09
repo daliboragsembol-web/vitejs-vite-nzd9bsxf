@@ -41,6 +41,7 @@ export function startUserGpsTracking(params: {
   }
 
   let lastCoords: { lat: number; lng: number } | null = null;
+  let lastProcessedTs = 0;
   let activeDateKey = getTodayDateKey();
   let driveFirstSeenTime = '';
   let accumulatedDriveKm = 0;
@@ -72,6 +73,12 @@ export function startUserGpsTracking(params: {
 
   const handlePosition = (position: GeolocationPosition) => {
     const now = Date.now();
+    // Ограничи обработка на максимум еднаш на 10 секунди за да нема спам
+    if (now - lastProcessedTs < 10000 && lastCoords) {
+      return;
+    }
+    lastProcessedTs = now;
+
     const curr = {
       lat: position.coords.latitude,
       lng: position.coords.longitude,
@@ -98,11 +105,32 @@ export function startUserGpsTracking(params: {
       stopCoords = curr;
       stopStore = nearest.store;
       stopIsPlanned = Boolean(nearest.store);
+
+      // Запиши почетна точка веднаш за да се види активност во извештајот
+      onRecordActivity({
+        id: `start-${username}-${dateKey}`,
+        dateKey,
+        username,
+        role,
+        storeId: nearest.store?.id ? String(nearest.store.id) : undefined,
+        storeCode: nearest.store?.code ? String(nearest.store.code) : undefined,
+        storeName: nearest.store
+          ? nearest.store?.name || 'Дуќан од рута'
+          : 'Почетна GPS точка',
+        lat: curr.lat,
+        lng: curr.lng,
+        arrivedAt: formatTimeHHMM(now),
+        departedAt: formatTimeHHMM(now),
+        durationMinutes: 0,
+        legDistanceKm: 0,
+        isOnPlannedRoute: Boolean(nearest.store),
+        status: 'Активен GPS',
+      });
       return;
     }
 
     const movedKm = distanceKmBetween(lastCoords, curr);
-    const isMoving = movedKm >= 0.05;
+    const isMoving = movedKm >= 0.04;
 
     if (isMoving) {
       if (currentStopKey && stopStartTs > 0 && stopLogId) {
@@ -164,8 +192,7 @@ export function startUserGpsTracking(params: {
 
       lastCoords = curr;
     } else {
-      // Игнорирај ситен GPS шум под 30m за стабилно мерење на стоењето
-      if (movedKm < 0.03) {
+      if (movedKm < 0.025) {
         lastCoords = curr;
       }
 
@@ -220,15 +247,28 @@ export function startUserGpsTracking(params: {
     maximumAge: 15000,
   });
 
+  const watchId = navigator.geolocation.watchPosition(
+    handlePosition,
+    () => {},
+    {
+      enableHighAccuracy: true,
+      timeout: 15000,
+      maximumAge: 15000,
+    }
+  );
+
   const intervalId = window.setInterval(() => {
     navigator.geolocation.getCurrentPosition(handlePosition, () => {}, {
       enableHighAccuracy: true,
       timeout: 10000,
       maximumAge: 15000,
     });
-  }, 30000);
+  }, 25000);
 
   return () => {
+    if (typeof navigator !== 'undefined' && navigator.geolocation && watchId !== undefined) {
+      navigator.geolocation.clearWatch(watchId);
+    }
     window.clearInterval(intervalId);
   };
 }
