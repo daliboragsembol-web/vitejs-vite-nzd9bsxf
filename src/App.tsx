@@ -170,6 +170,23 @@ function loadLocalActivityLogs(): RouteActivityLogEntry[] {
   }
 }
 
+function mergeActivityLogs(
+  localList: RouteActivityLogEntry[],
+  remoteList: RouteActivityLogEntry[]
+): RouteActivityLogEntry[] {
+  const byId = new Map<string, RouteActivityLogEntry>();
+  remoteList.forEach((item) => {
+    if (item?.id) byId.set(item.id, item);
+  });
+  localList.forEach((item) => {
+    if (item?.id) {
+      const existing = byId.get(item.id);
+      byId.set(item.id, existing ? { ...existing, ...item } : item);
+    }
+  });
+  return Array.from(byId.values()).slice(0, 1500);
+}
+
 async function fetchFromCloud(): Promise<RemotePayload | null> {
   if (!CLOUD_BIN_URL) return null;
 
@@ -307,12 +324,22 @@ export default function App() {
 
       try {
         setIsSyncing(true);
+        let mergedLogs = nextLogs;
+        try {
+          const latestRemote = await fetchFromCloud();
+          if (latestRemote?.activityLogs?.length) {
+            mergedLogs = mergeActivityLogs(nextLogs, latestRemote.activityLogs);
+          }
+        } catch {
+          // продолжи со локалните логови
+        }
+
         await saveToCloud({
           stores: nextStores,
           users: nextUsers,
           driverRoutes: nextRoutes,
           commNotes: nextCommNotes,
-          activityLogs: nextLogs,
+          activityLogs: mergedLogs,
           updatedAt: Date.now(),
         });
       } catch {
@@ -345,7 +372,10 @@ export default function App() {
         if (!remote) return;
         const nextRoutes = remote.driverRoutes ?? [];
         const nextCommNotes = remote.commNotes ?? [];
-        const nextLogs = remote.activityLogs ?? [];
+        const nextLogs = mergeActivityLogs(
+          activityLogs,
+          remote.activityLogs ?? []
+        );
         setStores(remote.stores);
         setUsers(remote.users);
         setDriverRoutes(nextRoutes);
@@ -372,12 +402,12 @@ export default function App() {
         setIsSyncing(false);
       }
     },
-    [persistLocal, notify]
+    [activityLogs, persistLocal, notify]
   );
 
   useEffect(() => {
-    pullLatestFromCloud(false);
-  }, [pullLatestFromCloud]);
+    void pullLatestFromCloud(false);
+  }, []);
 
   const handleRecordActivityLog = useCallback(
     (entry: RouteActivityLogEntry) => {
@@ -389,7 +419,6 @@ export default function App() {
           idx >= 0
             ? prev.map((item, i) => (i === idx ? { ...item, ...entry } : item))
             : [entry, ...prev];
-        // Чувај до последни 1500 логови за да остане брзо и компактно
         const trimmed = updated.slice(0, 1500);
         persistLocal(stores, users, driverRoutes, commNotes, trimmed);
         return trimmed;
@@ -402,17 +431,33 @@ export default function App() {
     if (!CLOUD_BIN_URL || activityLogs.length === 0) return;
 
     const timer = setTimeout(() => {
-      void saveToCloud({
-        stores,
-        users,
-        driverRoutes,
-        commNotes,
-        activityLogs,
-        updatedAt: Date.now(),
-      }).catch(() => {
-        // тивко игнорирај при позадински GPS sync
-      });
-    }, 15000);
+      void (async () => {
+        try {
+          let mergedLogs = activityLogs;
+          try {
+            const latestRemote = await fetchFromCloud();
+            if (latestRemote?.activityLogs?.length) {
+              mergedLogs = mergeActivityLogs(
+                activityLogs,
+                latestRemote.activityLogs
+              );
+            }
+          } catch {
+            // тивко игнорирај
+          }
+          await saveToCloud({
+            stores,
+            users,
+            driverRoutes,
+            commNotes,
+            activityLogs: mergedLogs,
+            updatedAt: Date.now(),
+          });
+        } catch {
+          // тивко игнорирај при позадински GPS sync
+        }
+      })();
+    }, 10000);
 
     return () => clearTimeout(timer);
   }, [activityLogs, stores, users, driverRoutes, commNotes]);
