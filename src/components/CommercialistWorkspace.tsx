@@ -38,8 +38,12 @@ import {
   makeDailyKey,
   isStoreRecord,
 } from '../komercijalist-ruta/commRouteStorage';
-import ZabeleskaIzvicnikModal from '../zabeleska/ZabeleskaIzvicnikModal';
-import RutaStoreCard from '../karticka-na-stop/RutaStoreCard';
+import ZabeleskaIzvicnikModal, {
+  type LocationChangeAuditPayload,
+} from '../zabeleska/ZabeleskaIzvicnikModal';
+import RutaStoreCard, {
+  NOT_PASSED_REASON,
+} from '../karticka-na-stop/RutaStoreCard';
 import KreirajRutaViews from '../komercijalist-ruta/KreirajRutaViews';
 import CelaRutaMapaModal from '../komercijalist-ruta/CelaRutaMapaModal';
 
@@ -58,6 +62,26 @@ interface CommercialistWorkspaceProps {
   onRefresh: () => void;
   onLogout: () => void;
   onNotify: (type: 'success' | 'error', text: string) => void;
+}
+
+type VisitButtonOutcome = {
+  kind: 'completed_order' | 'passed_no_order' | 'not_passed';
+  reasonLabel?: string;
+  privateAdminNote?: string;
+  updatedAt: number;
+};
+
+function parseLatLngFromLocationText(
+  rawLoc?: string
+): { lat?: number; lng?: number } {
+  const match = String(rawLoc || '')
+    .trim()
+    .match(/(-?\d{1,2}\.\d+)\s*,\s*(-?\d{1,3}\.\d+)/);
+  if (!match) return {};
+  const lat = Number.parseFloat(match[1]);
+  const lng = Number.parseFloat(match[2]);
+  if (Number.isNaN(lat) || Number.isNaN(lng)) return {};
+  return { lat, lng };
 }
 
 export default function CommercialistWorkspace({
@@ -87,6 +111,9 @@ export default function CommercialistWorkspace({
   const [completedStoreIds, setCompletedStoreIds] = useState<string[]>(() =>
     loadCompletedToday(todayKey)
   );
+  const [visitOutcomes, setVisitOutcomes] = useState<
+    Record<string, VisitButtonOutcome>
+  >({});
   const [extraCreatedStores, setExtraCreatedStores] = useState<StoreRecord[]>(
     []
   );
@@ -130,6 +157,78 @@ export default function CommercialistWorkspace({
     allCombinedStores.forEach((s) => map.set(String(s.id), s));
     return map;
   }, [allCombinedStores]);
+
+  const emitStoreButtonActivity = (
+    storeId: string,
+    outcome: VisitButtonOutcome
+  ) => {
+    if (!onRecordActivity) return;
+    const st: any = storeById.get(String(storeId));
+    const coords = parseLatLngFromLocationText(st?.location);
+    const nowTime = new Date().toLocaleTimeString('mk-MK', {
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+
+    const statusText =
+      outcome.kind === 'completed_order'
+        ? 'Поминат со нарачка'
+        : outcome.kind === 'not_passed'
+        ? NOT_PASSED_REASON
+        : `Поминат без нарачка: ${outcome.reasonLabel || 'Причина'}`;
+
+    onRecordActivity({
+      id: `comm-btn-${todayKey}-${commKey}-${storeId}`,
+      dateKey: todayKey,
+      username: commKey,
+      role: 'commercialist',
+      storeId: String(storeId),
+      storeCode: st?.code ? String(st.code) : undefined,
+      storeName: st?.name ? String(st.name) : undefined,
+      lat: coords.lat,
+      lng: coords.lng,
+      arrivedAt: nowTime,
+      departedAt: nowTime,
+      durationMinutes: 0,
+      isOnPlannedRoute: true,
+      status: statusText,
+      buttonOutcome: outcome.kind,
+      reasonLabel: outcome.reasonLabel || '',
+      privateAdminNote: outcome.privateAdminNote || '',
+    });
+  };
+
+  const emitLocationChangedActivity = (
+    change: LocationChangeAuditPayload
+  ) => {
+    if (!onRecordActivity) return;
+    const coords = parseLatLngFromLocationText(change.newLocation);
+    const dt = new Date(change.changedAt || Date.now());
+    const timeStr = dt.toLocaleTimeString('mk-MK', {
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+
+    onRecordActivity({
+      id: `loc-chg-${change.storeId}-${Date.now()}`,
+      dateKey: todayKey,
+      username: commKey,
+      role: 'commercialist',
+      storeId: change.storeId,
+      storeCode: change.storeCode,
+      storeName: change.storeName,
+      lat: coords.lat,
+      lng: coords.lng,
+      arrivedAt: timeStr,
+      departedAt: timeStr,
+      durationMinutes: 0,
+      isOnPlannedRoute: true,
+      status: 'Ажурирана локација',
+      oldLocation: change.oldLocation,
+      newLocation: change.newLocation,
+      locationChangedAt: change.changedAt,
+    });
+  };
 
   useEffect(() => {
     if (screen !== 'route' || !onRecordActivity) return;
@@ -209,7 +308,9 @@ export default function CommercialistWorkspace({
   const hasDailyOverrideToday = useMemo(() => {
     if (!routeComm && !routeDay) return false;
     const item = dailyOverrides[currentDailyKey];
-    return Boolean(item && item.dateKey === todayKey && item.storeIds.length > 0);
+    return Boolean(
+      item && item.dateKey === todayKey && item.storeIds.length > 0
+    );
   }, [dailyOverrides, currentDailyKey, todayKey, routeComm, routeDay]);
 
   useEffect(() => {
@@ -219,7 +320,11 @@ export default function CommercialistWorkspace({
     }
 
     const dailyItem = dailyOverrides[currentDailyKey];
-    if (dailyItem && dailyItem.dateKey === todayKey && dailyItem.storeIds.length > 0) {
+    if (
+      dailyItem &&
+      dailyItem.dateKey === todayKey &&
+      dailyItem.storeIds.length > 0
+    ) {
       const validDaily = dailyItem.storeIds.filter((id) => storeById.has(id));
       if (validDaily.length > 0) {
         setActiveStoreIds(validDaily);
@@ -347,6 +452,7 @@ export default function CommercialistWorkspace({
   };
 
   const handleToggleCompletedStore = (storeId: string) => {
+    const willComplete = !completedStoreIds.includes(storeId);
     setCompletedStoreIds((prev) => {
       const exists = prev.includes(storeId);
       const next = exists
@@ -355,14 +461,48 @@ export default function CommercialistWorkspace({
       persistCompletedToday(todayKey, next);
       return next;
     });
+
+    if (willComplete) {
+      const outcome: VisitButtonOutcome = {
+        kind: 'completed_order',
+        reasonLabel: 'Поминат со нарачка',
+        updatedAt: Date.now(),
+      };
+      setVisitOutcomes((prev) => ({ ...prev, [storeId]: outcome }));
+      emitStoreButtonActivity(storeId, outcome);
+    }
   };
 
-  const handleSaveNotVisitedReason = (storeId: string, reasonText: string) => {
-    const clean = reasonText.trim();
-    if (!clean) return;
-    setDraftNotes((prev) => ({ ...prev, [storeId]: clean }));
-    onSaveCommNote(storeId, commKey, clean);
-    onNotify('success', `Зачувано: ${clean}`);
+  const handleSaveVisitOutcome = (
+    storeId: string,
+    payload: {
+      outcome: 'passed_no_order' | 'not_passed';
+      reasonLabel: string;
+      privateAdminNote?: string;
+    }
+  ) => {
+    setCompletedStoreIds((prev) => {
+      const next = prev.filter((x) => x !== storeId);
+      persistCompletedToday(todayKey, next);
+      return next;
+    });
+
+    const outcome: VisitButtonOutcome = {
+      kind: payload.outcome,
+      reasonLabel: payload.reasonLabel,
+      privateAdminNote: payload.privateAdminNote,
+      updatedAt: Date.now(),
+    };
+    setVisitOutcomes((prev) => ({ ...prev, [storeId]: outcome }));
+    emitStoreButtonActivity(storeId, outcome);
+
+    if (payload.outcome === 'not_passed') {
+      onNotify('success', `Означено: ${NOT_PASSED_REASON}`);
+    } else if (payload.reasonLabel === 'Останато') {
+      onNotify('success', 'Зачувано во извештај (Останато).');
+    } else {
+      onNotify('success', `Зачувано: ${payload.reasonLabel}`);
+    }
   };
 
   const getNoteValue = (storeId: string): string => {
@@ -377,11 +517,13 @@ export default function CommercialistWorkspace({
     noteText,
     phone,
     location,
+    locationChange,
   }: {
     storeId: string;
     noteText: string;
     phone: string;
     location: string;
+    locationChange?: LocationChangeAuditPayload;
   }) => {
     const st: any = storeById.get(storeId);
     setDraftNotes((prev) => ({ ...prev, [storeId]: noteText }));
@@ -401,6 +543,10 @@ export default function CommercialistWorkspace({
           prev.map((item) => (item.id === st.id ? updated : item))
         );
       }
+    }
+
+    if (locationChange) {
+      emitLocationChangedActivity(locationChange);
     }
 
     setNoteModalStoreId(null);
@@ -855,18 +1001,30 @@ export default function CommercialistWorkspace({
         {activeStoreIds.map((id, idx) => {
           const st = storeById.get(id);
           if (!st) return null;
+          const outcome = visitOutcomes[String(id)];
+          const isNotPassed = outcome?.kind === 'not_passed';
+          const isCompleted =
+            completedStoreIds.includes(String(id)) && !isNotPassed;
+          const statusLabel =
+            outcome?.kind === 'passed_no_order'
+              ? outcome.reasonLabel || ''
+              : outcome?.kind === 'not_passed'
+              ? NOT_PASSED_REASON
+              : getNoteValue(id);
+
           return (
             <RutaStoreCard
               key={`${id}-${idx}`}
               store={st}
               index={idx}
               posDraftValue={activePosDrafts[idx]}
-              noteValue={getNoteValue(id)}
-              isCompleted={completedStoreIds.includes(String(id))}
+              noteValue={statusLabel}
+              isCompleted={isCompleted}
+              isNotPassed={isNotPassed}
               singleMapsUrl={buildSingleStopMapsUrl(id, storeById)}
               onPositionChange={applyActivePositionChange}
               onToggleCompleted={handleToggleCompletedStore}
-              onSaveNotVisitedReason={handleSaveNotVisitedReason}
+              onSaveVisitOutcome={handleSaveVisitOutcome}
               onOpenNavigation={(url) => {
                 if (!url) {
                   onNotify('error', 'Нема локација за навигација.');
