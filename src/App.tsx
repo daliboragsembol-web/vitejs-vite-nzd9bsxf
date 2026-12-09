@@ -14,6 +14,8 @@ const ROUTES_STORAGE_KEY = 'ag_sembol_driver_routes_v1';
 const COMM_NOTES_STORAGE_KEY = 'ag_sembol_comm_notes_v1';
 const ACTIVITY_LOGS_STORAGE_KEY = 'ag_sembol_activity_logs_v1';
 const CLIENT_UPDATE_TOKEN_KEY = 'ag_sembol_client_update_token_v1';
+const ADMIN_PASSWORD_STORAGE_KEY = 'ag_sembol_admin_password_v1';
+const DEFAULT_ADMIN_PASSWORD = '0000';
 
 const CLOUD_BIN_URL = 'https://api.jsonbin.io/v3/b/6b15ee8575de94618d47ee94';
 const CLOUD_API_KEY =
@@ -78,6 +80,7 @@ type RemotePayload = {
   commNotes?: CommercialistDeliveryNote[];
   activityLogs?: RouteActivityLogEntry[];
   requiredUpdateToken?: string;
+  adminPassword?: string;
   updatedAt?: number;
 };
 
@@ -172,6 +175,23 @@ function loadLocalActivityLogs(): RouteActivityLogEntry[] {
   }
 }
 
+function loadLocalAdminPassword(): string {
+  try {
+    const saved = localStorage.getItem(ADMIN_PASSWORD_STORAGE_KEY);
+    return saved && saved.trim() ? saved.trim() : DEFAULT_ADMIN_PASSWORD;
+  } catch {
+    return DEFAULT_ADMIN_PASSWORD;
+  }
+}
+
+function persistLocalAdminPassword(password: string): void {
+  try {
+    localStorage.setItem(ADMIN_PASSWORD_STORAGE_KEY, password);
+  } catch {
+    // игнорирај
+  }
+}
+
 function getLocalUpdateToken(): string {
   try {
     return localStorage.getItem(CLIENT_UPDATE_TOKEN_KEY) || '';
@@ -241,6 +261,10 @@ async function fetchFromCloud(): Promise<RemotePayload | null> {
       typeof record?.requiredUpdateToken === 'string'
         ? record.requiredUpdateToken
         : '',
+    adminPassword:
+      typeof record?.adminPassword === 'string' && record.adminPassword.trim()
+        ? record.adminPassword.trim()
+        : '',
     updatedAt: typeof record?.updatedAt === 'number' ? record.updatedAt : 0,
   };
 }
@@ -275,6 +299,14 @@ export default function App() {
   const [activityLogs, setActivityLogs] = useState<RouteActivityLogEntry[]>(
     loadLocalActivityLogs
   );
+
+  const [adminPassword, setAdminPassword] = useState<string>(
+    loadLocalAdminPassword
+  );
+  const [showAdminPassModal, setShowAdminPassModal] = useState<boolean>(false);
+  const [newAdminPassInput, setNewAdminPassInput] = useState<string>('');
+  const [confirmAdminPassInput, setConfirmAdminPassInput] =
+    useState<string>('');
 
   const [requiredUpdateToken, setRequiredUpdateToken] = useState<string>('');
   const [updateRequiredBanner, setUpdateRequiredBanner] =
@@ -374,7 +406,8 @@ export default function App() {
       nextRoutes: DriverRoutePlan[],
       nextCommNotes: CommercialistDeliveryNote[],
       nextLogs: RouteActivityLogEntry[],
-      overrideUpdateToken?: string
+      overrideUpdateToken?: string,
+      overrideAdminPass?: string
     ) => {
       persistLocal(
         nextStores,
@@ -392,6 +425,8 @@ export default function App() {
           overrideUpdateToken !== undefined
             ? overrideUpdateToken
             : requiredUpdateToken;
+        let activeAdminPass =
+          overrideAdminPass !== undefined ? overrideAdminPass : adminPassword;
 
         try {
           const latestRemote = await fetchFromCloud();
@@ -404,6 +439,12 @@ export default function App() {
           ) {
             activeToken = latestRemote.requiredUpdateToken;
           }
+          if (
+            overrideAdminPass === undefined &&
+            latestRemote?.adminPassword
+          ) {
+            activeAdminPass = latestRemote.adminPassword;
+          }
         } catch {
           // продолжи со локалните податоци
         }
@@ -415,6 +456,7 @@ export default function App() {
           commNotes: nextCommNotes,
           activityLogs: mergedLogs,
           requiredUpdateToken: activeToken,
+          adminPassword: activeAdminPass,
           updatedAt: Date.now(),
         });
       } catch {
@@ -426,7 +468,7 @@ export default function App() {
         setIsSyncing(false);
       }
     },
-    [persistLocal, notify, requiredUpdateToken]
+    [persistLocal, notify, requiredUpdateToken, adminPassword]
   );
 
   const pullLatestFromCloud = useCallback(
@@ -454,6 +496,11 @@ export default function App() {
         const remoteToken = remote.requiredUpdateToken || '';
         setRequiredUpdateToken(remoteToken);
         evaluateUpdateRequirement(remoteToken);
+
+        if (remote.adminPassword) {
+          setAdminPassword(remote.adminPassword);
+          persistLocalAdminPassword(remote.adminPassword);
+        }
 
         setStores(remote.stores);
         setUsers(remote.users);
@@ -501,12 +548,45 @@ export default function App() {
       driverRoutes,
       commNotes,
       activityLogs,
-      newToken
+      newToken,
+      adminPassword
     );
     notify(
       'success',
       'Активиран е задолжителен Update — сите уреди ќе добијат барање за ажурирање.'
     );
+  };
+
+  const handleSaveNewAdminPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanNew = newAdminPassInput.trim();
+    const cleanConfirm = confirmAdminPassInput.trim();
+
+    if (cleanNew.length < 4) {
+      notify('error', 'Новата лозинка мора да има барем 4 знаци.');
+      return;
+    }
+    if (cleanNew !== cleanConfirm) {
+      notify('error', 'Лозинките не се совпаѓаат.');
+      return;
+    }
+
+    setAdminPassword(cleanNew);
+    persistLocalAdminPassword(cleanNew);
+    setShowAdminPassModal(false);
+    setNewAdminPassInput('');
+    setConfirmAdminPassInput('');
+
+    await pushState(
+      stores,
+      users,
+      driverRoutes,
+      commNotes,
+      activityLogs,
+      requiredUpdateToken,
+      cleanNew
+    );
+    notify('success', 'Админ лозинката е успешно променета.');
   };
 
   const handleRecordActivityLog = useCallback(
@@ -535,6 +615,7 @@ export default function App() {
         try {
           let mergedLogs = activityLogs;
           let activeToken = requiredUpdateToken;
+          let activeAdminPass = adminPassword;
           try {
             const latestRemote = await fetchFromCloud();
             if (latestRemote?.activityLogs?.length) {
@@ -548,6 +629,11 @@ export default function App() {
               setRequiredUpdateToken(activeToken);
               evaluateUpdateRequirement(activeToken);
             }
+            if (latestRemote?.adminPassword) {
+              activeAdminPass = latestRemote.adminPassword;
+              setAdminPassword(activeAdminPass);
+              persistLocalAdminPassword(activeAdminPass);
+            }
           } catch {
             // тивко игнорирај
           }
@@ -558,6 +644,7 @@ export default function App() {
             commNotes,
             activityLogs: mergedLogs,
             requiredUpdateToken: activeToken,
+            adminPassword: activeAdminPass,
             updatedAt: Date.now(),
           });
         } catch {
@@ -574,6 +661,7 @@ export default function App() {
     driverRoutes,
     commNotes,
     requiredUpdateToken,
+    adminPassword,
     evaluateUpdateRequirement,
   ]);
 
@@ -777,12 +865,29 @@ export default function App() {
       return;
     }
 
-    if (cleanUser.toLowerCase() === 'admin' && cleanPass === '0000') {
-      setIsAdminLoggedIn(true);
-      setActiveUser(null);
-      setLoginUsername('');
-      setLoginPassword('');
-      void pullLatestFromCloud(false);
+    if (cleanUser.toLowerCase() === 'admin') {
+      setIsLoggingIn(true);
+      let expectedAdminPass = adminPassword;
+      try {
+        const remote = await pullLatestFromCloud(false);
+        if (remote?.adminPassword) {
+          expectedAdminPass = remote.adminPassword;
+        }
+      } catch {
+        // користи локална админ лозинка ако нема интернет
+      } finally {
+        setIsLoggingIn(false);
+      }
+
+      if (cleanPass === expectedAdminPass) {
+        setIsAdminLoggedIn(true);
+        setActiveUser(null);
+        setLoginUsername('');
+        setLoginPassword('');
+        return;
+      }
+
+      setLoginError('Погрешно корисничко име или лозинка.');
       return;
     }
 
@@ -838,6 +943,7 @@ export default function App() {
     setIsAdminLoggedIn(false);
     setActiveUser(null);
     setAdminTab('manage');
+    setShowAdminPassModal(false);
     setLoginUsername('');
     setLoginPassword('');
     setLoginError('');
@@ -863,6 +969,76 @@ export default function App() {
             Ажурирај апликација сега (Update)
           </button>
         </div>
+      </div>
+    );
+  };
+
+  const renderAdminPasswordModal = () => {
+    if (!showAdminPassModal || !isAdminLoggedIn) return null;
+    return (
+      <div
+        className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4"
+        onClick={() => setShowAdminPassModal(false)}
+      >
+        <form
+          onSubmit={(e) => void handleSaveNewAdminPassword(e)}
+          onClick={(e) => e.stopPropagation()}
+          className="bg-white rounded-2xl border border-slate-200 max-w-md w-full p-5 space-y-4 shadow-xl"
+        >
+          <div className="text-base font-extrabold text-slate-900">
+            Промена на админ лозинка
+          </div>
+
+          <div className="space-y-3">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Нова лозинка (минимум 4 знаци)
+              </label>
+              <input
+                type="password"
+                autoFocus
+                value={newAdminPassInput}
+                onChange={(e) => setNewAdminPassInput(e.target.value)}
+                placeholder="Внесете нова лозинка..."
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Потврди нова лозинка
+              </label>
+              <input
+                type="password"
+                value={confirmAdminPassInput}
+                onChange={(e) => setConfirmAdminPassInput(e.target.value)}
+                placeholder="Повторете ја новата лозинка..."
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+            </div>
+          </div>
+
+          <div className="flex items-center justify-end gap-2 pt-1">
+            <button
+              type="button"
+              onClick={() => {
+                setShowAdminPassModal(false);
+                setNewAdminPassInput('');
+                setConfirmAdminPassInput('');
+              }}
+              className="px-3.5 py-2 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold"
+            >
+              Откажи
+            </button>
+            <button
+              type="submit"
+              disabled={isSyncing}
+              className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-xs font-extrabold"
+            >
+              Зачувај лозинка
+            </button>
+          </div>
+        </form>
       </div>
     );
   };
@@ -1049,6 +1225,7 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-slate-100 text-slate-900 p-4 md:p-6">
+      {renderAdminPasswordModal()}
       <div className="max-w-6xl mx-auto space-y-4">
         <header className="bg-white rounded-2xl shadow-sm border border-slate-200 px-5 py-4 flex flex-wrap items-center justify-between gap-3">
           <div>
@@ -1060,6 +1237,13 @@ export default function App() {
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setShowAdminPassModal(true)}
+              className="px-3 py-1.5 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold"
+            >
+              Смени админ лозинка
+            </button>
             <button
               type="button"
               onClick={() => void handleBroadcastForceUpdate()}
