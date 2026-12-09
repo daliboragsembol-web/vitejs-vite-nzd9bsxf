@@ -13,6 +13,7 @@ const USERS_STORAGE_KEY = 'ag_sembol_users_v1';
 const ROUTES_STORAGE_KEY = 'ag_sembol_driver_routes_v1';
 const COMM_NOTES_STORAGE_KEY = 'ag_sembol_comm_notes_v1';
 const ACTIVITY_LOGS_STORAGE_KEY = 'ag_sembol_activity_logs_v1';
+const CLIENT_UPDATE_TOKEN_KEY = 'ag_sembol_client_update_token_v1';
 
 const CLOUD_BIN_URL = 'https://api.jsonbin.io/v3/b/6b15ee8575de94618d47ee94';
 const CLOUD_API_KEY =
@@ -76,6 +77,7 @@ type RemotePayload = {
   driverRoutes?: DriverRoutePlan[];
   commNotes?: CommercialistDeliveryNote[];
   activityLogs?: RouteActivityLogEntry[];
+  requiredUpdateToken?: string;
   updatedAt?: number;
 };
 
@@ -170,6 +172,22 @@ function loadLocalActivityLogs(): RouteActivityLogEntry[] {
   }
 }
 
+function getLocalUpdateToken(): string {
+  try {
+    return localStorage.getItem(CLIENT_UPDATE_TOKEN_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+function setLocalUpdateToken(token: string): void {
+  try {
+    localStorage.setItem(CLIENT_UPDATE_TOKEN_KEY, token);
+  } catch {
+    // игнорирај
+  }
+}
+
 function mergeActivityLogs(
   localList: RouteActivityLogEntry[],
   remoteList: RouteActivityLogEntry[]
@@ -219,6 +237,10 @@ async function fetchFromCloud(): Promise<RemotePayload | null> {
     activityLogs: Array.isArray(record?.activityLogs)
       ? record.activityLogs
       : [],
+    requiredUpdateToken:
+      typeof record?.requiredUpdateToken === 'string'
+        ? record.requiredUpdateToken
+        : '',
     updatedAt: typeof record?.updatedAt === 'number' ? record.updatedAt : 0,
   };
 }
@@ -254,6 +276,10 @@ export default function App() {
     loadLocalActivityLogs
   );
 
+  const [requiredUpdateToken, setRequiredUpdateToken] = useState<string>('');
+  const [updateRequiredBanner, setUpdateRequiredBanner] =
+    useState<boolean>(false);
+
   const [isAdminLoggedIn, setIsAdminLoggedIn] = useState(false);
   const [adminTab, setAdminTab] = useState<'manage' | 'reports'>('manage');
   const [activeUser, setActiveUser] = useState<AppUser | null>(null);
@@ -261,6 +287,7 @@ export default function App() {
   const [loginUsername, setLoginUsername] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
   const [loginError, setLoginError] = useState('');
+  const [isLoggingIn, setIsLoggingIn] = useState(false);
 
   const [isSyncing, setIsSyncing] = useState(false);
   const [toast, setToast] = useState<{
@@ -277,6 +304,41 @@ export default function App() {
     const timer = setTimeout(() => setToast(null), 3000);
     return () => clearTimeout(timer);
   }, [toast]);
+
+  const evaluateUpdateRequirement = useCallback((remoteToken?: string) => {
+    const cleanRemote = String(remoteToken || '').trim();
+    if (!cleanRemote) {
+      setUpdateRequiredBanner(false);
+      return false;
+    }
+    const localToken = getLocalUpdateToken();
+    if (!localToken) {
+      setLocalUpdateToken(cleanRemote);
+      setUpdateRequiredBanner(false);
+      return false;
+    }
+    if (localToken !== cleanRemote) {
+      setUpdateRequiredBanner(true);
+      return true;
+    }
+    setUpdateRequiredBanner(false);
+    return false;
+  }, []);
+
+  const handleApplyForcedUpdate = async () => {
+    if (requiredUpdateToken) {
+      setLocalUpdateToken(requiredUpdateToken);
+    }
+    try {
+      if ('caches' in window) {
+        const names = await caches.keys();
+        await Promise.all(names.map((name) => caches.delete(name)));
+      }
+    } catch {
+      // игнорирај ако прелистувачот не дозволува caches API
+    }
+    window.location.reload();
+  };
 
   const persistLocal = useCallback(
     (
@@ -311,7 +373,8 @@ export default function App() {
       nextUsers: AppUser[],
       nextRoutes: DriverRoutePlan[],
       nextCommNotes: CommercialistDeliveryNote[],
-      nextLogs: RouteActivityLogEntry[]
+      nextLogs: RouteActivityLogEntry[],
+      overrideUpdateToken?: string
     ) => {
       persistLocal(
         nextStores,
@@ -325,13 +388,24 @@ export default function App() {
       try {
         setIsSyncing(true);
         let mergedLogs = nextLogs;
+        let activeToken =
+          overrideUpdateToken !== undefined
+            ? overrideUpdateToken
+            : requiredUpdateToken;
+
         try {
           const latestRemote = await fetchFromCloud();
           if (latestRemote?.activityLogs?.length) {
             mergedLogs = mergeActivityLogs(nextLogs, latestRemote.activityLogs);
           }
+          if (
+            overrideUpdateToken === undefined &&
+            latestRemote?.requiredUpdateToken
+          ) {
+            activeToken = latestRemote.requiredUpdateToken;
+          }
         } catch {
-          // продолжи со локалните логови
+          // продолжи со локалните податоци
         }
 
         await saveToCloud({
@@ -340,6 +414,7 @@ export default function App() {
           driverRoutes: nextRoutes,
           commNotes: nextCommNotes,
           activityLogs: mergedLogs,
+          requiredUpdateToken: activeToken,
           updatedAt: Date.now(),
         });
       } catch {
@@ -351,11 +426,11 @@ export default function App() {
         setIsSyncing(false);
       }
     },
-    [persistLocal, notify]
+    [persistLocal, notify, requiredUpdateToken]
   );
 
   const pullLatestFromCloud = useCallback(
-    async (showMessage = false) => {
+    async (showMessage = false): Promise<RemotePayload | null> => {
       if (!CLOUD_BIN_URL) {
         if (showMessage) {
           notify(
@@ -363,19 +438,23 @@ export default function App() {
             'Внеси CLOUD_BIN_URL во App.tsx за влечење преку линк.'
           );
         }
-        return;
+        return null;
       }
 
       try {
         setIsSyncing(true);
         const remote = await fetchFromCloud();
-        if (!remote) return;
+        if (!remote) return null;
         const nextRoutes = remote.driverRoutes ?? [];
         const nextCommNotes = remote.commNotes ?? [];
         const nextLogs = mergeActivityLogs(
           activityLogs,
           remote.activityLogs ?? []
         );
+        const remoteToken = remote.requiredUpdateToken || '';
+        setRequiredUpdateToken(remoteToken);
+        evaluateUpdateRequirement(remoteToken);
+
         setStores(remote.stores);
         setUsers(remote.users);
         setDriverRoutes(nextRoutes);
@@ -394,20 +473,41 @@ export default function App() {
             `Повлечени се ${remote.stores.length} дуќани од облак-линкот.`
           );
         }
+        return remote;
       } catch {
         if (showMessage) {
           notify('error', 'Не може да се повлечат податоци од облак-линкот.');
         }
+        return null;
       } finally {
         setIsSyncing(false);
       }
     },
-    [activityLogs, persistLocal, notify]
+    [activityLogs, persistLocal, notify, evaluateUpdateRequirement]
   );
 
   useEffect(() => {
     void pullLatestFromCloud(false);
   }, []);
+
+  const handleBroadcastForceUpdate = async () => {
+    const newToken = `upd-${Date.now()}`;
+    setRequiredUpdateToken(newToken);
+    setLocalUpdateToken(newToken);
+    setUpdateRequiredBanner(false);
+    await pushState(
+      stores,
+      users,
+      driverRoutes,
+      commNotes,
+      activityLogs,
+      newToken
+    );
+    notify(
+      'success',
+      'Активиран е задолжителен Update — сите уреди ќе добијат барање за ажурирање.'
+    );
+  };
 
   const handleRecordActivityLog = useCallback(
     (entry: RouteActivityLogEntry) => {
@@ -434,6 +534,7 @@ export default function App() {
       void (async () => {
         try {
           let mergedLogs = activityLogs;
+          let activeToken = requiredUpdateToken;
           try {
             const latestRemote = await fetchFromCloud();
             if (latestRemote?.activityLogs?.length) {
@@ -441,6 +542,11 @@ export default function App() {
                 activityLogs,
                 latestRemote.activityLogs
               );
+            }
+            if (latestRemote?.requiredUpdateToken) {
+              activeToken = latestRemote.requiredUpdateToken;
+              setRequiredUpdateToken(activeToken);
+              evaluateUpdateRequirement(activeToken);
             }
           } catch {
             // тивко игнорирај
@@ -451,6 +557,7 @@ export default function App() {
             driverRoutes,
             commNotes,
             activityLogs: mergedLogs,
+            requiredUpdateToken: activeToken,
             updatedAt: Date.now(),
           });
         } catch {
@@ -460,7 +567,15 @@ export default function App() {
     }, 10000);
 
     return () => clearTimeout(timer);
-  }, [activityLogs, stores, users, driverRoutes, commNotes]);
+  }, [
+    activityLogs,
+    stores,
+    users,
+    driverRoutes,
+    commNotes,
+    requiredUpdateToken,
+    evaluateUpdateRequirement,
+  ]);
 
   const combinedActivityLogs = useMemo<RouteActivityLogEntry[]>(() => {
     if (activityLogs.length > 0) {
@@ -650,7 +765,7 @@ export default function App() {
     );
   };
 
-  const handleLoginSubmit = (e: React.FormEvent) => {
+  const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoginError('');
 
@@ -667,10 +782,38 @@ export default function App() {
       setActiveUser(null);
       setLoginUsername('');
       setLoginPassword('');
+      void pullLatestFromCloud(false);
       return;
     }
 
-    const matchedUser = users.find((u) => {
+    setIsLoggingIn(true);
+    let latestUsers = users;
+    try {
+      const remote = await pullLatestFromCloud(false);
+      if (remote) {
+        latestUsers = remote.users;
+        if (evaluateUpdateRequirement(remote.requiredUpdateToken)) {
+          setIsLoggingIn(false);
+          setLoginError(
+            'Потребно е прво да ја ажурирате апликацијата пред најава.'
+          );
+          return;
+        }
+      }
+    } catch {
+      // продолжи со локалните корисници ако нема интернет во моментот
+    } finally {
+      setIsLoggingIn(false);
+    }
+
+    if (updateRequiredBanner) {
+      setLoginError(
+        'Потребно е прво да ја ажурирате апликацијата пред најава.'
+      );
+      return;
+    }
+
+    const matchedUser = latestUsers.find((u) => {
       const targetUser = (u.username || u.name || '').trim().toLowerCase();
       const targetPass = (u.password || '').trim();
       return (
@@ -700,6 +843,30 @@ export default function App() {
     setLoginError('');
   };
 
+  const renderForcedUpdateModal = () => {
+    if (!updateRequiredBanner || isAdminLoggedIn) return null;
+    return (
+      <div className="fixed inset-0 z-50 bg-slate-900/75 flex items-center justify-center p-4">
+        <div className="bg-white rounded-2xl border-2 border-amber-400 max-w-md w-full p-6 text-center space-y-4 shadow-2xl">
+          <div className="text-lg font-extrabold text-slate-900">
+            Достапна е нова верзија (Update)
+          </div>
+          <p className="text-sm text-slate-600">
+            Администраторот објави нови измени. Кликнете на копчето подолу за
+            освежување пред да продолжите со работа.
+          </p>
+          <button
+            type="button"
+            onClick={() => void handleApplyForcedUpdate()}
+            className="w-full py-3 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-extrabold shadow-sm"
+          >
+            Ажурирај апликација сега (Update)
+          </button>
+        </div>
+      </div>
+    );
+  };
+
   const renderToast = () =>
     toast ? (
       <div
@@ -716,6 +883,7 @@ export default function App() {
   if (!isAdminLoggedIn && activeUser && activeUser.role === 'driver') {
     return (
       <div className="min-h-screen bg-slate-100 text-slate-900 p-3 md:p-6">
+        {renderForcedUpdateModal()}
         <div className="max-w-5xl mx-auto space-y-4">
           {renderToast()}
           <DriverWorkspace
@@ -738,6 +906,7 @@ export default function App() {
   if (!isAdminLoggedIn && activeUser && activeUser.role === 'commercialist') {
     return (
       <div className="min-h-screen bg-slate-100 text-slate-900 p-3 md:p-6">
+        {renderForcedUpdateModal()}
         <div className="max-w-5xl mx-auto space-y-4">
           {renderToast()}
           <CommercialistWorkspace
@@ -760,6 +929,7 @@ export default function App() {
   if (!isAdminLoggedIn && activeUser && activeUser.role === 'warehouse') {
     return (
       <div className="min-h-screen bg-slate-100 text-slate-900 p-3 md:p-6">
+        {renderForcedUpdateModal()}
         <div className="max-w-5xl mx-auto space-y-4">
           {renderToast()}
           <WarehouseWorkspace
@@ -780,6 +950,7 @@ export default function App() {
   if (!isAdminLoggedIn) {
     return (
       <div className="min-h-screen bg-slate-100 text-slate-900 flex items-center justify-center p-4">
+        {renderForcedUpdateModal()}
         <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-6 max-w-md w-full space-y-5">
           <div className="text-center space-y-1">
             <h1 className="text-xl font-bold text-slate-900">
@@ -790,8 +961,23 @@ export default function App() {
             </p>
           </div>
 
+          {updateRequiredBanner && (
+            <div className="rounded-xl bg-amber-50 border border-amber-300 p-3 text-center space-y-2">
+              <div className="text-xs font-extrabold text-amber-950">
+                Потребно е ажурирање пред најава
+              </div>
+              <button
+                type="button"
+                onClick={() => void handleApplyForcedUpdate()}
+                className="w-full py-2 px-3 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-extrabold"
+              >
+                Освежи / Update сега
+              </button>
+            </div>
+          )}
+
           <form
-            onSubmit={handleLoginSubmit}
+            onSubmit={(e) => void handleLoginSubmit(e)}
             className="space-y-4 border-t border-slate-100 pt-4"
           >
             <div>
@@ -838,9 +1024,10 @@ export default function App() {
 
             <button
               type="submit"
-              className="w-full px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold transition-colors"
+              disabled={isLoggingIn || isSyncing}
+              className="w-full px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-sm font-bold transition-colors"
             >
-              Најави се
+              {isLoggingIn ? 'Се проверува и освежува...' : 'Најави се'}
             </button>
           </form>
 
@@ -852,7 +1039,7 @@ export default function App() {
               disabled={isSyncing}
               className="font-semibold text-emerald-700 hover:underline disabled:opacity-60"
             >
-              {isSyncing ? 'Се освежува...' : 'Освежи корисници'}
+              {isSyncing ? 'Се освежува...' : 'Освежи податоци'}
             </button>
           </div>
         </div>
@@ -875,13 +1062,21 @@ export default function App() {
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
+              onClick={() => void handleBroadcastForceUpdate()}
+              disabled={isSyncing}
+              className="px-3 py-1.5 rounded-full bg-amber-100 hover:bg-amber-200 text-amber-950 border border-amber-300 text-xs font-extrabold disabled:opacity-60"
+            >
+              Барај Update за сите
+            </button>
+            <button
+              type="button"
               onClick={() => void pullLatestFromCloud(true)}
               disabled={isSyncing}
-              className="px-3 py-1 rounded-full bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-xs font-semibold disabled:opacity-60"
+              className="px-3 py-1.5 rounded-full bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-xs font-semibold disabled:opacity-60"
             >
               {isSyncing ? 'Синхронизира...' : 'Освежи од линк'}
             </button>
-            <span className="text-xs font-semibold px-3 py-1 rounded-full bg-blue-50 text-blue-700">
+            <span className="text-xs font-semibold px-3 py-1.5 rounded-full bg-blue-50 text-blue-700">
               Вкупно дуќани: {stores.length}
             </span>
           </div>
