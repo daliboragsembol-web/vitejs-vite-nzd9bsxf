@@ -237,3 +237,179 @@ export default function WarehouseWorkspace({
         <>
           <div className="bg-white rounded-2xl border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-2">
+              <Truck className="w-4 h-4 text-slate-600" />
+              <select
+                value={currentRoute?.id || ''}
+                onChange={(e) => {
+                  setSelectedRouteId(e.target.value);
+                  setSearchQuery('');
+                  setStatusFilter('all');
+                }}
+                className="rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold bg-slate-50"
+              >
+                {availableRoutes.map((r, idx) => (
+                  <option key={r.id} value={r.id}>
+                    Рута #{idx + 1} — Шофер: {r.driverUsername} (
+                    {r.stops.length} дуќани)
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <button
+              type="button"
+              onClick={handleLoadFullRoute}
+              className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5"
+            >
+              <PackageCheck className="w-4 h-4" />
+              Товарано цела рута
+            </button>
+          </div>
+
+          {currentRoute && (
+            <>
+              <RezimeRuta
+                total={stopsStats.total}
+                pending={stopsStats.pending}
+                completed={stopsStats.completed}
+                postponed={stopsStats.postponed}
+              />
+
+              <PrebaruvanjeIFilteri
+                searchQuery={searchQuery}
+                onSearchChange={setSearchQuery}
+                statusFilter={statusFilter}
+                onStatusFilterChange={setStatusFilter}
+                counts={{
+                  all: stopsStats.total,
+                  pending: stopsStats.pending,
+                  completed: stopsStats.completed,
+                  postponed: stopsStats.postponed,
+                }}
+                placeholder="Барај по име, шифра или адреса..."
+              />
+
+              {filteredStops.length === 0 ? (
+                <div className="bg-white rounded-2xl border border-slate-200 p-6 text-center text-sm text-slate-500">
+                  Нема стопови што одговараат на избраниот филтер или
+                  пребарување.
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  {filteredStops.map(({ stop, originalIndex }, loadIdx) => {
+                    const st: any = storeById.get(String(stop.storeId));
+                    const wStatus = stop.warehouseStatus || 'pending';
+                    const combinedNote = getStopNote(st, String(stop.storeId));
+
+                    return (
+                      <div
+                        key={`${stop.storeId}-${originalIndex}`}
+                        className="bg-white rounded-2xl border border-slate-200 p-4 space-y-2.5"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <div className="text-sm font-bold text-slate-900">
+                              {loadIdx + 1}. утовар (во рута #
+                              {originalIndex + 1}) — {st?.name || 'Дуќан'}{' '}
+                              <span className="text-xs font-normal text-slate-500">
+                                (Шифра: {st?.code || '—'} • Шофер:{' '}
+                                {currentRoute.driverUsername})
+                              </span>
+                            </div>
+                            {combinedNote && (
+                              <div className="text-xs text-amber-800 mt-0.5">
+                                Забелешка: {combinedNote}
+                              </div>
+                            )}
+                          </div>
+
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleUpdateStop(originalIndex, {
+                                  warehouseStatus: 'loaded',
+                                  unloadedReason: undefined,
+                                  unloadedNote: '',
+                                })
+                              }
+                              className={`px-3 py-1.5 rounded-xl text-xs font-bold inline-flex items-center gap-1 ${
+                                wStatus === 'loaded'
+                                  ? 'bg-emerald-600 text-white'
+                                  : 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                              }`}
+                            >
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              Товарано
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleUpdateStop(originalIndex, {
+                                  warehouseStatus: 'unloaded',
+                                  unloadedReason:
+                                    stop.unloadedReason || 'Нема место',
+                                })
+                              }
+                              className={`px-3 py-1.5 rounded-xl text-xs font-bold inline-flex items-center gap-1 ${
+                                wStatus === 'unloaded'
+                                  ? 'bg-rose-600 text-white'
+                                  : 'bg-rose-50 text-rose-800 border border-rose-200'
+                              }`}
+                            >
+                              <PackageX className="w-3.5 h-3.5" />
+                              Нетоварено
+                            </button>
+                          </div>
+                        </div>
+
+                        {wStatus === 'unloaded' && (
+                          <div className="rounded-xl bg-rose-50/70 border border-rose-200 p-3 space-y-2">
+                            <label className="block text-xs font-bold text-rose-900">
+                              Причина зошто е нетоварено:
+                            </label>
+                            <select
+                              value={stop.unloadedReason || 'Нема место'}
+                              onChange={(e) =>
+                                handleUpdateStop(originalIndex, {
+                                  unloadedReason: e.target
+                                    .value as UnloadedReasonType,
+                                })
+                              }
+                              className="w-full rounded-xl border border-rose-300 px-3 py-2 text-xs bg-white"
+                            >
+                              {UNLOADED_REASONS.map((r) => (
+                                <option key={r} value={r}>
+                                  {r}
+                                </option>
+                              ))}
+                            </select>
+
+                            {stop.unloadedReason === 'Опис' && (
+                              <input
+                                type="text"
+                                value={stop.unloadedNote || ''}
+                                onChange={(e) =>
+                                  handleUpdateStop(originalIndex, {
+                                    unloadedNote: e.target.value,
+                                  })
+                                }
+                                placeholder="Напиши опис зошто не е товарено..."
+                                className="w-full rounded-xl border border-rose-300 px-3 py-2 text-xs bg-white"
+                              />
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
