@@ -821,7 +821,9 @@ export default function DriverWorkspace({
     () =>
       mapPoints
         .map((p) =>
-          p.coords ? `${p.index}:${p.coords.lat.toFixed(5)},${p.coords.lng.toFixed(5)}` : ''
+          p.coords
+            ? `${p.index}:${p.coords.lat.toFixed(5)},${p.coords.lng.toFixed(5)}`
+            : ''
         )
         .filter(Boolean)
         .join(';'),
@@ -1149,13 +1151,16 @@ export default function DriverWorkspace({
 
   if (screen === 'load') {
     const stops = activeRoute?.stops || [];
+    const reversedStopsForLoad = [...stops]
+      .map((st, originalIdx) => ({ st, routeNumber: originalIdx + 1 }))
+      .reverse();
     const loadedCount = stops.filter(
       (s) => s.warehouseStatus === 'loaded'
     ).length;
 
     return (
       <div className="space-y-4">
-        {topBar('Утовар на роба за рута', true)}
+        {topBar('Утовар на роба за рута (обратен редослед)', true)}
 
         {!activeRoute || stops.length === 0 ? (
           <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center space-y-3">
@@ -1173,8 +1178,13 @@ export default function DriverWorkspace({
         ) : (
           <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100">
-              <div className="text-base font-bold text-slate-900">
-                Утоварено: {loadedCount} / {stops.length} дуќани
+              <div>
+                <div className="text-base font-bold text-slate-900">
+                  Утоварено: {loadedCount} / {stops.length} дуќани
+                </div>
+                <div className="text-xs text-slate-500">
+                  Редоследот е обратен од рутата — последниот дуќан за достава се товари прв.
+                </div>
               </div>
               <button
                 type="button"
@@ -1186,14 +1196,14 @@ export default function DriverWorkspace({
             </div>
 
             <div className="space-y-2">
-              {stops.map((st, idx) => {
+              {reversedStopsForLoad.map(({ st, routeNumber }, loadIdx) => {
                 const store: any = storeById.get(String(st.storeId));
                 const isLoaded = st.warehouseStatus === 'loaded';
                 const note = getStoreNote(store, st.storeId);
 
                 return (
                   <div
-                    key={`${st.storeId}-${idx}`}
+                    key={`${st.storeId}-${routeNumber}`}
                     className={`rounded-xl border p-3.5 flex flex-wrap items-center justify-between gap-2 ${
                       isLoaded
                         ? 'bg-emerald-50/60 border-emerald-200'
@@ -1202,8 +1212,8 @@ export default function DriverWorkspace({
                   >
                     <div className="min-w-0 flex-1">
                       <div className="font-bold text-slate-900">
-                        #{idx + 1} [{store?.code || '—'}]{' '}
-                        {store?.name || 'Дуќан'}
+                        {loadIdx + 1}. утовар (во рута #{routeNumber}) — [
+                        {store?.code || '—'}] {store?.name || 'Дуќан'}
                       </div>
                       {note && (
                         <div className="text-sm text-amber-900 font-medium mt-0.5">
