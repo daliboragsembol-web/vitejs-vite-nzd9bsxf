@@ -281,3 +281,172 @@ export default function ZabeleskaIzvicnikModal({
         <div className="space-y-1">
           <label className="block text-xs font-bold text-slate-700">
             Телефон
+          </label>
+          <div className="flex items-center gap-2">
+            <input
+              type="tel"
+              value={phone}
+              onChange={(e) => setPhone(e.target.value)}
+              placeholder="Внеси или смени телефон..."
+              className="flex-1 rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white focus:outline-none focus:border-blue-500"
+            />
+            {phone.trim() && (
+              <a
+                href={cleanPhoneHref(phone.trim())}
+                className="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold inline-flex items-center gap-1 shrink-0"
+              >
+                <Phone className="w-3.5 h-3.5" />
+                Повикај
+              </a>
+            )}
+          </div>
+        </div>
+
+        <div className="space-y-1.5">
+          <label className="block text-xs font-bold text-slate-700">
+            Локација
+          </label>
+          <div className="flex items-center gap-1.5">
+            <input
+              type="text"
+              value={location}
+              onChange={(e) => {
+                setLocation(e.target.value);
+                setCheckResult(null);
+              }}
+              placeholder="Координати или линк..."
+              className="flex-1 rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white focus:outline-none focus:border-blue-500"
+            />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              disabled={checkingLoading || gpsLoading}
+              onClick={handleCheckLocation}
+              className="px-3 py-2 rounded-xl bg-sky-100 hover:bg-sky-200 text-sky-950 border border-sky-300 text-xs font-extrabold inline-flex items-center justify-center gap-1.5"
+            >
+              <SearchCheck className="w-4 h-4 shrink-0" />
+              {checkingLoading ? 'Се проверува...' : 'Провери локација'}
+            </button>
+
+            <button
+              type="button"
+              disabled={gpsLoading || checkingLoading}
+              onClick={handleCaptureCurrentLocation}
+              className="px-3 py-2 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-950 border border-amber-300 text-xs font-extrabold inline-flex items-center justify-center gap-1.5"
+            >
+              <Crosshair className="w-4 h-4 shrink-0" />
+              {gpsLoading ? 'Се презема...' : 'Внеси моментална'}
+            </button>
+          </div>
+
+          {checkResult?.status === 'ok' && (
+            <div className="rounded-xl bg-emerald-50 border border-emerald-300 p-2.5 text-xs text-emerald-950 flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+              <div>
+                <div className="font-extrabold">
+                  Локацијата е точна ({checkResult.distanceMeters} m) ✓
+                </div>
+                <div className="text-[11px] text-emerald-800">
+                  Кликни „Зачувај“ долу за да се потврди во базата.
+                </div>
+              </div>
+            </div>
+          )}
+
+          {checkResult?.status === 'mismatch' && (
+            <div className="rounded-xl bg-rose-50 border border-rose-300 p-2.5 text-xs text-rose-950 space-y-2">
+              <div className="flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                <div>
+                  <div className="font-extrabold">
+                    Погрешна локација! Оддалечена е ~
+                    {checkResult.distanceMeters >= 1000
+                      ? `${(checkResult.distanceMeters / 1000).toFixed(1)} km`
+                      : `${checkResult.distanceMeters} m`}{' '}
+                    од тебе.
+                  </div>
+                  <div className="text-[11px] text-rose-800">
+                    Твоја моментална позиција: {checkResult.currentCoordsStr}
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  handleApplyCurrentFromCheck(checkResult.currentCoordsStr)
+                }
+                className="w-full py-2 px-3 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-extrabold text-xs"
+              >
+                Замени со мојата моментална локација
+              </button>
+            </div>
+          )}
+
+          {checkResult?.status === 'missing' && (
+            <div className="rounded-xl bg-amber-50 border border-amber-300 p-2.5 text-xs text-amber-950 space-y-2">
+              <div className="font-extrabold">
+                Овој дуќан сè уште нема валидна локација во базата.
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  handleApplyCurrentFromCheck(checkResult.currentCoordsStr)
+                }
+                className="w-full py-2 px-3 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-extrabold text-xs"
+              >
+                Зачувај ја мојата моментална локација ({checkResult.currentCoordsStr})
+              </button>
+            </div>
+          )}
+        </div>
+
+        <div className="space-y-1.5">
+          <div className="text-xs font-bold text-slate-600">
+            Избор на текст:
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {QUICK_NOTE_OPTIONS.map((opt) => (
+              <button
+                key={opt}
+                type="button"
+                onClick={() => handleQuickNote(opt)}
+                className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-blue-50 text-slate-800 hover:text-blue-800 border border-slate-200 text-xs font-semibold"
+              >
+                {opt}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <textarea
+          rows={3}
+          autoFocus
+          value={noteText}
+          onChange={(e) => setNoteText(e.target.value)}
+          placeholder="Внеси забелешка за денес..."
+          className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white focus:outline-none focus:border-blue-500"
+        />
+
+        <div className="flex items-center justify-end gap-2">
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-3.5 py-2 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold"
+          >
+            Откажи
+          </button>
+          <button
+            type="button"
+            onClick={handleSaveClick}
+            className="px-4 py-2 rounded-xl bg-blue-600 text-white text-xs font-extrabold inline-flex items-center gap-1.5"
+          >
+            <Save className="w-4 h-4" />
+            Зачувај
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
