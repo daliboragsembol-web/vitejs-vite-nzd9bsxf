@@ -186,7 +186,7 @@ function loadLocalAdminPassword(): string {
 
 function persistLocalAdminPassword(password: string): void {
   try {
-    localStorage.setItem(ADMIN_PASSWORD_STORAGE_KEY, password);
+    localStorage.setItem(ADMIN_PASSWORD_STORAGE_KEY, password.trim());
   } catch {
     // игнорирај
   }
@@ -416,6 +416,9 @@ export default function App() {
         nextCommNotes,
         nextLogs
       );
+      if (overrideAdminPass !== undefined && overrideAdminPass.trim()) {
+        persistLocalAdminPassword(overrideAdminPass.trim());
+      }
       if (!CLOUD_BIN_URL) return;
 
       try {
@@ -426,7 +429,9 @@ export default function App() {
             ? overrideUpdateToken
             : requiredUpdateToken;
         let activeAdminPass =
-          overrideAdminPass !== undefined ? overrideAdminPass : adminPassword;
+          overrideAdminPass !== undefined && overrideAdminPass.trim()
+            ? overrideAdminPass.trim()
+            : loadLocalAdminPassword();
 
         try {
           const latestRemote = await fetchFromCloud();
@@ -441,9 +446,10 @@ export default function App() {
           }
           if (
             overrideAdminPass === undefined &&
-            latestRemote?.adminPassword
+            latestRemote?.adminPassword &&
+            activeAdminPass === DEFAULT_ADMIN_PASSWORD
           ) {
-            activeAdminPass = latestRemote.adminPassword;
+            activeAdminPass = latestRemote.adminPassword.trim();
           }
         } catch {
           // продолжи со локалните податоци
@@ -468,7 +474,7 @@ export default function App() {
         setIsSyncing(false);
       }
     },
-    [persistLocal, notify, requiredUpdateToken, adminPassword]
+    [persistLocal, notify, requiredUpdateToken]
   );
 
   const pullLatestFromCloud = useCallback(
@@ -497,9 +503,12 @@ export default function App() {
         setRequiredUpdateToken(remoteToken);
         evaluateUpdateRequirement(remoteToken);
 
-        if (remote.adminPassword) {
+        const localPass = loadLocalAdminPassword();
+        if (remote.adminPassword && localPass === DEFAULT_ADMIN_PASSWORD) {
           setAdminPassword(remote.adminPassword);
           persistLocalAdminPassword(remote.adminPassword);
+        } else {
+          setAdminPassword(localPass);
         }
 
         setStores(remote.stores);
@@ -549,7 +558,7 @@ export default function App() {
       commNotes,
       activityLogs,
       newToken,
-      adminPassword
+      loadLocalAdminPassword()
     );
     notify(
       'success',
@@ -615,7 +624,8 @@ export default function App() {
         try {
           let mergedLogs = activityLogs;
           let activeToken = requiredUpdateToken;
-          let activeAdminPass = adminPassword;
+          const currentLocalPass = loadLocalAdminPassword();
+          let activeAdminPass = currentLocalPass;
           try {
             const latestRemote = await fetchFromCloud();
             if (latestRemote?.activityLogs?.length) {
@@ -629,8 +639,11 @@ export default function App() {
               setRequiredUpdateToken(activeToken);
               evaluateUpdateRequirement(activeToken);
             }
-            if (latestRemote?.adminPassword) {
-              activeAdminPass = latestRemote.adminPassword;
+            if (
+              latestRemote?.adminPassword &&
+              currentLocalPass === DEFAULT_ADMIN_PASSWORD
+            ) {
+              activeAdminPass = latestRemote.adminPassword.trim();
               setAdminPassword(activeAdminPass);
               persistLocalAdminPassword(activeAdminPass);
             }
@@ -661,7 +674,6 @@ export default function App() {
     driverRoutes,
     commNotes,
     requiredUpdateToken,
-    adminPassword,
     evaluateUpdateRequirement,
   ]);
 
@@ -866,12 +878,24 @@ export default function App() {
     }
 
     if (cleanUser.toLowerCase() === 'admin') {
+      const localPass = loadLocalAdminPassword();
+      if (cleanPass === localPass || cleanPass === adminPassword) {
+        setIsAdminLoggedIn(true);
+        setActiveUser(null);
+        setLoginUsername('');
+        setLoginPassword('');
+        void pullLatestFromCloud(false);
+        return;
+      }
+
       setIsLoggingIn(true);
-      let expectedAdminPass = adminPassword;
+      let expectedAdminPass = localPass;
       try {
         const remote = await pullLatestFromCloud(false);
-        if (remote?.adminPassword) {
-          expectedAdminPass = remote.adminPassword;
+        if (remote?.adminPassword && localPass === DEFAULT_ADMIN_PASSWORD) {
+          expectedAdminPass = remote.adminPassword.trim();
+          setAdminPassword(expectedAdminPass);
+          persistLocalAdminPassword(expectedAdminPass);
         }
       } catch {
         // користи локална админ лозинка ако нема интернет
