@@ -166,6 +166,20 @@ function extractStoreLatLng(st: any): { lat: number; lng: number } | null {
   return { lat, lng };
 }
 
+function getStoreAssignedUsername(st: any): string {
+  if (!st) return '';
+  return String(
+    st.commercialist ||
+      st.commercialistUsername ||
+      st.assignedTo ||
+      st.ownerUsername ||
+      st.username ||
+      st.user ||
+      st.driver ||
+      ''
+  ).trim();
+}
+
 export default function AdminRouteReports({
   stores = [],
   activityLogs = [],
@@ -193,6 +207,16 @@ export default function AdminRouteReports({
     return map;
   }, [stores]);
 
+  const plannedStoreCountByUser = useMemo(() => {
+    const counts = new Map<string, number>();
+    (Array.isArray(stores) ? stores : []).forEach((s: any) => {
+      const owner = getStoreAssignedUsername(s);
+      if (!owner) return;
+      counts.set(owner, (counts.get(owner) || 0) + 1);
+    });
+    return counts;
+  }, [stores]);
+
   const availableUsers = useMemo(() => {
     const map = new Map<string, { username: string; role: string }>();
     (Array.isArray(users) ? users : []).forEach((u) => {
@@ -211,10 +235,18 @@ export default function AdminRouteReports({
         });
       }
     });
+    plannedStoreCountByUser.forEach((_count, username) => {
+      if (!map.has(username)) {
+        map.set(username, {
+          username,
+          role: 'commercialist',
+        });
+      }
+    });
     return Array.from(map.values()).sort((a, b) =>
       a.username.localeCompare(b.username)
     );
-  }, [users, activityLogs]);
+  }, [users, activityLogs, plannedStoreCountByUser]);
 
   const effectiveThreshold = useMemo(() => {
     const parsed = Number.parseInt(customMinInput, 10);
@@ -406,6 +438,11 @@ export default function AdminRouteReports({
       }
 
       const locChanges = locationChangesByUser.get(u.username) || [];
+      const assignedStoresCount =
+        u.role === 'commercialist'
+          ? plannedStoreCountByUser.get(u.username) || 0
+          : 0;
+
       byUser.set(u.username, {
         username: u.username,
         role: u.role as 'driver' | 'commercialist',
@@ -417,11 +454,11 @@ export default function AdminRouteReports({
         unplannedStopsCount: 0,
         overThresholdCount: 0,
         stops: [],
-        buttonTotalPlanned: 0,
+        buttonTotalPlanned: assignedStoresCount,
         buttonPassedCount: 0,
         buttonPassedWithOrder: 0,
         buttonPassedWithoutOrder: 0,
-        buttonNotPassedCount: 0,
+        buttonNotPassedCount: assignedStoresCount,
         buttonSuccessPct: 0,
         gpsPassedCount: 0,
         gpsSuccessPct: 0,
@@ -431,6 +468,11 @@ export default function AdminRouteReports({
 
     displayedRows.forEach((row) => {
       const locChanges = locationChangesByUser.get(row.username) || [];
+      const assignedStoresCount =
+        row.role === 'commercialist'
+          ? plannedStoreCountByUser.get(row.username) || 0
+          : 0;
+
       const existing = byUser.get(row.username) || {
         username: row.username,
         role: row.role,
@@ -442,11 +484,11 @@ export default function AdminRouteReports({
         unplannedStopsCount: 0,
         overThresholdCount: 0,
         stops: [],
-        buttonTotalPlanned: 0,
+        buttonTotalPlanned: assignedStoresCount,
         buttonPassedCount: 0,
         buttonPassedWithOrder: 0,
         buttonPassedWithoutOrder: 0,
-        buttonNotPassedCount: 0,
+        buttonNotPassedCount: assignedStoresCount,
         buttonSuccessPct: 0,
         gpsPassedCount: 0,
         gpsSuccessPct: 0,
@@ -458,7 +500,6 @@ export default function AdminRouteReports({
       existing.stopsCount += 1;
       if (row.isOnPlannedRoute) {
         existing.plannedStopsCount += 1;
-        existing.buttonTotalPlanned += 1;
 
         if (row.buttonOutcome === 'completed_order') {
           existing.buttonPassedWithOrder += 1;
@@ -466,8 +507,6 @@ export default function AdminRouteReports({
         } else if (row.buttonOutcome === 'passed_no_order') {
           existing.buttonPassedWithoutOrder += 1;
           existing.buttonPassedCount += 1;
-        } else if (row.buttonOutcome === 'not_passed') {
-          existing.buttonNotPassedCount += 1;
         }
 
         if (row.hasGpsProximity) {
@@ -486,18 +525,32 @@ export default function AdminRouteReports({
 
     return Array.from(byUser.values())
       .map((item) => {
-        const denom = Math.max(1, item.buttonTotalPlanned);
+        const totalPlanned =
+          item.role === 'commercialist'
+            ? Math.max(
+                plannedStoreCountByUser.get(item.username) || 0,
+                item.buttonPassedCount,
+                item.plannedStopsCount
+              )
+            : 0;
+        const notPassed =
+          item.role === 'commercialist'
+            ? Math.max(0, totalPlanned - item.buttonPassedCount)
+            : 0;
+        const denom = Math.max(1, totalPlanned);
         const buttonSuccessPct =
-          item.buttonTotalPlanned > 0
+          totalPlanned > 0
             ? Number(((item.buttonPassedCount / denom) * 100).toFixed(1))
             : 0;
         const gpsSuccessPct =
-          item.buttonTotalPlanned > 0
+          totalPlanned > 0
             ? Number(((item.gpsPassedCount / denom) * 100).toFixed(1))
             : 0;
 
         return {
           ...item,
+          buttonTotalPlanned: totalPlanned,
+          buttonNotPassedCount: notPassed,
           estimatedDrivingMin:
             item.totalKm > 0 ? Math.round((item.totalKm / 40) * 60) : 0,
           buttonSuccessPct,
@@ -512,6 +565,7 @@ export default function AdminRouteReports({
     displayedRows,
     effectiveThreshold,
     locationChangesByUser,
+    plannedStoreCountByUser,
   ]);
 
   const activeModalUserSummary = useMemo(() => {
