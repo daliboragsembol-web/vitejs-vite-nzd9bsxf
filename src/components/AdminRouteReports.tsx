@@ -180,6 +180,60 @@ function getStoreAssignedUsername(st: any): string {
   ).trim();
 }
 
+// Претворање на полето `day` во број на ден во неделата (0 = Недела, 1 = Понеделник ... 6 = Сабота)
+function parseDayToWeekday(rawDay: unknown): number | null {
+  const s = String(rawDay ?? '')
+    .trim()
+    .toLowerCase();
+  if (!s) return null;
+
+  if (s === '0' || s === '7' || s.startsWith('нед') || s.startsWith('ned') || s.startsWith('sun')) {
+    return 0;
+  }
+  if (s === '1' || s.startsWith('пон') || s.startsWith('pon') || s.startsWith('mon')) {
+    return 1;
+  }
+  if (s === '2' || s.startsWith('вто') || s.startsWith('vto') || s.startsWith('tue')) {
+    return 2;
+  }
+  if (s === '3' || s.startsWith('сре') || s.startsWith('sre') || s.startsWith('wed')) {
+    return 3;
+  }
+  if (
+    s === '4' ||
+    s.startsWith('чет') ||
+    s.startsWith('cet') ||
+    s.startsWith('čet') ||
+    s.startsWith('thu')
+  ) {
+    return 4;
+  }
+  if (s === '5' || s.startsWith('пет') || s.startsWith('pet') || s.startsWith('fri')) {
+    return 5;
+  }
+  if (s === '6' || s.startsWith('саб') || s.startsWith('sab') || s.startsWith('sat')) {
+    return 6;
+  }
+  return null;
+}
+
+function getWeekdaysInRange(minD: string, maxD: string): number[] {
+  const start = new Date(`${minD}T12:00:00`);
+  const end = new Date(`${maxD}T12:00:00`);
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
+    return [];
+  }
+  const days: number[] = [];
+  const cursor = new Date(start);
+  let guard = 0;
+  while (cursor <= end && guard < 366) {
+    days.push(cursor.getDay());
+    cursor.setDate(cursor.getDate() + 1);
+    guard += 1;
+  }
+  return days;
+}
+
 export default function AdminRouteReports({
   stores = [],
   activityLogs = [],
@@ -207,15 +261,56 @@ export default function AdminRouteReports({
     return map;
   }, [stores]);
 
+  // Број на планирани дуќани по комерцијалист за избраниот датум / период според полето `day`
   const plannedStoreCountByUser = useMemo(() => {
     const counts = new Map<string, number>();
+    const from = dateFrom || yesterday;
+    const to = dateTo || from;
+    const minD = from <= to ? from : to;
+    const maxD = from <= to ? to : from;
+    const weekdaysInPeriod = getWeekdaysInRange(minD, maxD);
+
+    const storesByUserAndDay = new Map<string, Map<number | 'all', number>>();
     (Array.isArray(stores) ? stores : []).forEach((s: any) => {
       const owner = getStoreAssignedUsername(s);
       if (!owner) return;
-      counts.set(owner, (counts.get(owner) || 0) + 1);
+
+      const parsedDay = parseDayToWeekday(s.day);
+      const dayKey: number | 'all' = parsedDay !== null ? parsedDay : 'all';
+
+      let userMap = storesByUserAndDay.get(owner);
+      if (!userMap) {
+        userMap = new Map<number | 'all', number>();
+        storesByUserAndDay.set(owner, userMap);
+      }
+      userMap.set(dayKey, (userMap.get(dayKey) || 0) + 1);
     });
+
+    storesByUserAndDay.forEach((dayMap, owner) => {
+      if (weekdaysInPeriod.length === 0) {
+        let sum = 0;
+        dayMap.forEach((cnt) => {
+          sum += cnt;
+        });
+        counts.set(owner, sum);
+        return;
+      }
+
+      let totalForPeriod = 0;
+      weekdaysInPeriod.forEach((wd) => {
+        totalForPeriod += dayMap.get(wd) || 0;
+      });
+
+      const undatedCount = dayMap.get('all') || 0;
+      if (undatedCount > 0) {
+        totalForPeriod += undatedCount * weekdaysInPeriod.length;
+      }
+
+      counts.set(owner, totalForPeriod);
+    });
+
     return counts;
-  }, [stores]);
+  }, [stores, dateFrom, dateTo, yesterday]);
 
   const availableUsers = useMemo(() => {
     const map = new Map<string, { username: string; role: string }>();
@@ -235,10 +330,11 @@ export default function AdminRouteReports({
         });
       }
     });
-    plannedStoreCountByUser.forEach((_count, username) => {
-      if (!map.has(username)) {
-        map.set(username, {
-          username,
+    (Array.isArray(stores) ? stores : []).forEach((s: any) => {
+      const owner = getStoreAssignedUsername(s);
+      if (owner && !map.has(owner)) {
+        map.set(owner, {
+          username: owner,
           role: 'commercialist',
         });
       }
@@ -246,7 +342,7 @@ export default function AdminRouteReports({
     return Array.from(map.values()).sort((a, b) =>
       a.username.localeCompare(b.username)
     );
-  }, [users, activityLogs, plannedStoreCountByUser]);
+  }, [users, activityLogs, stores]);
 
   const effectiveThreshold = useMemo(() => {
     const parsed = Number.parseInt(customMinInput, 10);
