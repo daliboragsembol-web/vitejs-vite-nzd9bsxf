@@ -15,6 +15,7 @@ import {
 } from './offline/offlineSinhronizacija';
 import {
   povleciKorisniciIDukaniOdSupabase,
+  zacuvajAdminLozinkaVoSupabase,
   zacuvajSiteDukaniVoSupabase,
   zacuvajSiteKorisniciVoSupabase,
 } from './baza/sinhronizacijaKorisniciIDukani';
@@ -169,6 +170,10 @@ export default function App() {
 
       if (overrideAdminPass !== undefined && overrideAdminPass.trim()) {
         persistLocalAdminPassword(overrideAdminPass.trim());
+        void zacuvajAdminLozinkaVoSupabase(
+          overrideAdminPass.trim(),
+          aktivnaFirmaId
+        );
       }
     },
     [aktivnaFirmaId]
@@ -176,20 +181,38 @@ export default function App() {
 
   const pullLatestFromCloud = useCallback(
     async (showMessage = false): Promise<RemotePayload | null> => {
-      await sinhronizirajOfflineRed();
-      const odSupabase = await povleciKorisniciIDukaniOdSupabase(
-        aktivnaFirmaId
-      );
-
-      if (!imaKonfiguriranOblakLink()) {
-        if (odSupabase.dukani?.length) setStores(odSupabase.dukani);
-        if (odSupabase.korisnici?.length) setUsers(odSupabase.korisnici);
-        if (showMessage) notify('success', 'Повлечени се податоци од Supabase.');
-        return null;
-      }
-
       try {
         setIsSyncing(true);
+        await sinhronizirajOfflineRed();
+        const odSupabase = await povleciKorisniciIDukaniOdSupabase(
+          aktivnaFirmaId
+        );
+
+        if (!imaKonfiguriranOblakLink()) {
+          const krajniStores = odSupabase.dukani?.length
+            ? odSupabase.dukani
+            : stores;
+          const krajniUsers = odSupabase.korisnici?.length
+            ? odSupabase.korisnici
+            : users;
+
+          if (odSupabase.dukani?.length) setStores(krajniStores);
+          if (odSupabase.korisnici?.length) setUsers(krajniUsers);
+
+          persistLocal(
+            krajniStores,
+            krajniUsers,
+            driverRoutes,
+            commNotes,
+            activityLogs
+          );
+
+          if (showMessage) {
+            notify('success', 'Повлечени се податоци од Supabase.');
+          }
+          return null;
+        }
+
         const remote = await fetchFromCloud();
         if (!remote) return null;
         const nextRoutes = remote.driverRoutes ?? [];
@@ -232,14 +255,23 @@ export default function App() {
         return remote;
       } catch {
         if (showMessage) {
-          notify('error', 'Не може да се повлечат податоци од облак-линкот.');
+          notify('error', 'Не може да се повлечат податоци од базата.');
         }
         return null;
       } finally {
         setIsSyncing(false);
       }
     },
-    [activityLogs, notify, evaluateUpdateRequirement, aktivnaFirmaId]
+    [
+      stores,
+      users,
+      driverRoutes,
+      commNotes,
+      activityLogs,
+      notify,
+      evaluateUpdateRequirement,
+      aktivnaFirmaId,
+    ]
   );
 
   useEffect(() => {
