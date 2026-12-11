@@ -1,0 +1,210 @@
+import React, { useState } from 'react';
+import AdminRouteReports, {
+  type RouteActivityLogEntry,
+} from '../components/AdminRouteReports';
+import type { StoreRecord } from '../types/store';
+import { SUPERVIZOR_GLAVNO_MENI } from '../supervizor/supervizorGlavnoMeni';
+import { ADMINISTRACIJA_GLAVNO_MENI } from '../administracija/administracijaGlavnoMeni';
+import type { AppUser } from './vidoviIRuti';
+
+export const ForcedUpdateModal: React.FC<{
+  prikazan: boolean;
+  onApply: () => Promise<void>;
+}> = ({ prikazan, onApply }) => {
+  if (!prikazan) return null;
+  return (
+    <div className="fixed inset-0 z-50 bg-slate-900/75 flex items-center justify-center p-4">
+      <div className="bg-white rounded-2xl border-2 border-amber-400 max-w-md w-full p-6 text-center space-y-4 shadow-2xl">
+        <div className="text-lg font-extrabold text-slate-900">
+          Достапна е нова верзија (Update)
+        </div>
+        <p className="text-sm text-slate-600">
+          Администраторот објави нови измени. Кликнете на копчето подолу за
+          освежување пред да продолжите со работа.
+        </p>
+        <button
+          type="button"
+          onClick={() => void onApply()}
+          className="w-full py-3 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-extrabold shadow-sm"
+        >
+          Ажурирај апликација сега (Update)
+        </button>
+      </div>
+    </div>
+  );
+};
+
+export const AdminPasswordModal: React.FC<{
+  prikazan: boolean;
+  isSyncing: boolean;
+  onClose: () => void;
+  onSave: (novaLozinka: string, potvrda: string) => Promise<boolean>;
+}> = ({ prikazan, isSyncing, onClose, onSave }) => {
+  const [novaLozinka, setNovaLozinka] = useState('');
+  const [potvrda, setPotvrda] = useState('');
+
+  if (!prikazan) return null;
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const uspesno = await onSave(novaLozinka, potvrda);
+    if (uspesno) {
+      setNovaLozinka('');
+      setPotvrda('');
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4"
+      onClick={onClose}
+    >
+      <form
+        onSubmit={(e) => void handleSubmit(e)}
+        onClick={(e) => e.stopPropagation()}
+        className="bg-white rounded-2xl border border-slate-200 max-w-md w-full p-5 space-y-4 shadow-xl"
+      >
+        <div className="text-base font-extrabold text-slate-900">
+          Промена на админ лозинка
+        </div>
+
+        <div className="space-y-3">
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              Нова лозинка (минимум 4 знаци)
+            </label>
+            <input
+              type="password"
+              autoFocus
+              value={novaLozinka}
+              onChange={(e) => setNovaLozinka(e.target.value)}
+              placeholder="Внесете нова лозинка..."
+              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              Потврди нова лозинка
+            </label>
+            <input
+              type="password"
+              value={potvrda}
+              onChange={(e) => setPotvrda(e.target.value)}
+              placeholder="Повторете ја новата лозинка..."
+              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
+          </div>
+        </div>
+
+        <div className="flex items-center justify-end gap-2 pt-1">
+          <button
+            type="button"
+            onClick={() => {
+              setNovaLozinka('');
+              setPotvrda('');
+              onClose();
+            }}
+            className="px-3.5 py-2 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold"
+          >
+            Откажи
+          </button>
+          <button
+            type="submit"
+            disabled={isSyncing}
+            className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-xs font-extrabold"
+          >
+            Зачувај лозинка
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+};
+
+export const SupervizorEkran: React.FC<{
+  user: AppUser;
+  stores: StoreRecord[];
+  activityLogs: RouteActivityLogEntry[];
+  users: AppUser[];
+  onLogout: () => void;
+}> = ({ user, stores, activityLogs, users, onLogout }) => (
+  <div className="max-w-6xl mx-auto space-y-4">
+    <header className="bg-white rounded-2xl shadow-sm border border-slate-200 px-5 py-4 flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <h1 className="text-lg md:text-xl font-bold text-slate-900">
+          Аг Сембол — Супервизор (Само извештаи)
+        </h1>
+        <p className="text-xs text-slate-500">
+          Корисник: {user.name || user.username}
+        </p>
+      </div>
+      <div className="flex items-center gap-2">
+        {SUPERVIZOR_GLAVNO_MENI.filter((m) => m.id === 'izvestai').map(
+          (stavka) => (
+            <span
+              key={stavka.id}
+              className="px-3 py-1.5 rounded-full bg-indigo-50 text-indigo-700 text-xs font-bold"
+            >
+              {stavka.naslov}
+            </span>
+          )
+        )}
+        <button
+          type="button"
+          onClick={onLogout}
+          className="px-3.5 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold"
+        >
+          Одјави се
+        </button>
+      </div>
+    </header>
+    <AdminRouteReports
+      stores={stores}
+      activityLogs={activityLogs}
+      users={users}
+    />
+  </div>
+);
+
+export const AdministracijaEkran: React.FC<{
+  user: AppUser;
+  onLogout: () => void;
+}> = ({ user, onLogout }) => (
+  <div className="max-w-5xl mx-auto space-y-4">
+    <header className="bg-white rounded-2xl shadow-sm border border-slate-200 px-5 py-4 flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <h1 className="text-lg md:text-xl font-bold text-slate-900">
+          Аг Сембол — Администрација
+        </h1>
+        <p className="text-xs text-slate-500">
+          Корисник: {user.name || user.username}
+        </p>
+      </div>
+      <button
+        type="button"
+        onClick={onLogout}
+        className="px-3.5 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold"
+      >
+        Одјави се
+      </button>
+    </header>
+    <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 space-y-3">
+      <h2 className="text-sm font-extrabold text-slate-800">
+        Достапни опции за администрација
+      </h2>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        {ADMINISTRACIJA_GLAVNO_MENI.filter(
+          (stavka) => stavka.id !== 'odjava'
+        ).map((stavka) => (
+          <div
+            key={stavka.id}
+            className="p-4 rounded-xl border border-slate-200 bg-slate-50 text-sm font-semibold text-slate-700"
+          >
+            {stavka.naslov}
+          </div>
+        ))}
+      </div>
+    </div>
+  </div>
+);
