@@ -15,6 +15,11 @@ import {
 } from './offline/offlineSinhronizacija';
 import { SUPERVIZOR_GLAVNO_MENI } from './supervizor/supervizorGlavnoMeni';
 import { ADMINISTRACIJA_GLAVNO_MENI } from './administracija/administracijaGlavnoMeni';
+import {
+  povleciKorisniciIDukaniOdSupabase,
+  zacuvajSiteDukaniVoSupabase,
+  zacuvajSiteKorisniciVoSupabase,
+} from './baza/sinhronizacijaKorisniciIDukani';
 
 const STORAGE_KEY = 'ag_sembol_stores_v1';
 const USERS_STORAGE_KEY = 'ag_sembol_users_v1';
@@ -427,6 +432,9 @@ export default function App() {
         nextCommNotes,
         nextLogs
       );
+      void zacuvajSiteDukaniVoSupabase(nextStores, aktivnaFirmaId);
+      void zacuvajSiteKorisniciVoSupabase(nextUsers, aktivnaFirmaId);
+
       if (overrideAdminPass !== undefined && overrideAdminPass.trim()) {
         persistLocalAdminPassword(overrideAdminPass.trim());
       }
@@ -485,19 +493,26 @@ export default function App() {
         setIsSyncing(false);
       }
     },
-    [persistLocal, notify, requiredUpdateToken]
+    [persistLocal, notify, requiredUpdateToken, aktivnaFirmaId]
   );
 
   const pullLatestFromCloud = useCallback(
     async (showMessage = false): Promise<RemotePayload | null> => {
       await sinhronizirajOfflineRed();
 
+      const odSupabase = await povleciKorisniciIDukaniOdSupabase(
+        aktivnaFirmaId
+      );
+
       if (!CLOUD_BIN_URL) {
+        if (odSupabase.dukani && odSupabase.dukani.length > 0) {
+          setStores(odSupabase.dukani);
+        }
+        if (odSupabase.korisnici && odSupabase.korisnici.length > 0) {
+          setUsers(odSupabase.korisnici);
+        }
         if (showMessage) {
-          notify(
-            'error',
-            'Внеси CLOUD_BIN_URL во App.tsx за влечење преку линк.'
-          );
+          notify('success', 'Повлечени се податоци од Supabase.');
         }
         return null;
       }
@@ -524,14 +539,23 @@ export default function App() {
           setAdminPassword(localPass);
         }
 
-        setStores(remote.stores);
-        setUsers(remote.users);
+        const krajniStores =
+          odSupabase.dukani && odSupabase.dukani.length > 0
+            ? odSupabase.dukani
+            : remote.stores;
+        const krajniUsers =
+          odSupabase.korisnici && odSupabase.korisnici.length > 0
+            ? odSupabase.korisnici
+            : remote.users;
+
+        setStores(krajniStores);
+        setUsers(krajniUsers);
         setDriverRoutes(nextRoutes);
         setCommNotes(nextCommNotes);
         setActivityLogs(nextLogs);
         persistLocal(
-          remote.stores,
-          remote.users,
+          krajniStores,
+          krajniUsers,
           nextRoutes,
           nextCommNotes,
           nextLogs
@@ -539,7 +563,7 @@ export default function App() {
         if (showMessage) {
           notify(
             'success',
-            `Повлечени се ${remote.stores.length} дуќани од облак-линкот.`
+            `Повлечени се ${krajniStores.length} дуќани.`
           );
         }
         return remote;
@@ -552,7 +576,13 @@ export default function App() {
         setIsSyncing(false);
       }
     },
-    [activityLogs, persistLocal, notify, evaluateUpdateRequirement]
+    [
+      activityLogs,
+      persistLocal,
+      notify,
+      evaluateUpdateRequirement,
+      aktivnaFirmaId,
+    ]
   );
 
   useEffect(() => {
