@@ -10,13 +10,19 @@ function normalizirajUloga(uloga?: string): UserRole {
   return 'commercialist';
 }
 
+function bezbedenTekst(vrednost: unknown, rezerva = ''): string {
+  if (typeof vrednost === 'string') return vrednost;
+  if (typeof vrednost === 'number') return String(vrednost);
+  return rezerva;
+}
+
 export function redVoAppUser(red: RedAppUserBaza): AppUser {
   return {
-    id: red.id,
-    username: red.username,
-    password: red.password,
+    id: bezbedenTekst(red.id),
+    username: bezbedenTekst(red.username),
+    password: bezbedenTekst(red.password),
     role: normalizirajUloga(red.role),
-    name: red.name ?? undefined,
+    name: red.name ? bezbedenTekst(red.name) : undefined,
   };
 }
 
@@ -37,25 +43,47 @@ export function appUserVoRed(
 export function redVoStoreRecord(red: RedStoreBaza): StoreRecord {
   const dopolnitelno =
     red.extra_data && typeof red.extra_data === 'object'
-      ? red.extra_data
+      ? (red.extra_data as Record<string, unknown>)
       : {};
 
+  const cistZapis: Record<string, unknown> = {};
+  Object.entries(dopolnitelno).forEach(([kluc, vrednost]) => {
+    if (vrednost !== undefined && vrednost !== null) {
+      cistZapis[kluc] = vrednost;
+    }
+  });
+
+  const ime = bezbedenTekst(
+    red.name ?? cistZapis.name ?? cistZapis.storeName ?? cistZapis.title,
+    'Дуќан'
+  );
+  const sifra = bezbedenTekst(
+    red.code ?? cistZapis.code ?? cistZapis.storeCode
+  );
+  const adresa = bezbedenTekst(red.address ?? cistZapis.address);
+  const grad = bezbedenTekst(red.city ?? cistZapis.city);
+  const telefon = bezbedenTekst(red.phone ?? cistZapis.phone);
+
   return {
-    ...(dopolnitelno as Partial<StoreRecord>),
-    id: red.id,
-    name: red.name,
-    code: red.code ?? (dopolnitelno as Partial<StoreRecord>).code,
-    address: red.address ?? (dopolnitelno as Partial<StoreRecord>).address,
-    city: red.city ?? (dopolnitelno as Partial<StoreRecord>).city,
-    phone: red.phone ?? (dopolnitelno as Partial<StoreRecord>).phone,
+    ...(cistZapis as Partial<StoreRecord>),
+    id: bezbedenTekst(red.id),
+    name: ime,
+    code: sifra,
+    address: adresa,
+    city: grad,
+    phone: telefon,
     lat:
       typeof red.lat === 'number'
         ? red.lat
-        : (dopolnitelno as Partial<StoreRecord>).lat,
+        : typeof cistZapis.lat === 'number'
+          ? cistZapis.lat
+          : undefined,
     lng:
       typeof red.lng === 'number'
         ? red.lng
-        : (dopolnitelno as Partial<StoreRecord>).lng,
+        : typeof cistZapis.lng === 'number'
+          ? cistZapis.lng
+          : undefined,
   } as StoreRecord;
 }
 
@@ -89,11 +117,11 @@ export function storeRecordVoRed(
   return {
     id: dukan.id,
     company_id: firmaId,
-    code: typeof zapis.code === 'string' ? zapis.code : null,
-    name: dukan.name,
-    address: typeof zapis.address === 'string' ? zapis.address : null,
-    city: typeof zapis.city === 'string' ? zapis.city : null,
-    phone: typeof zapis.phone === 'string' ? zapis.phone : null,
+    code: bezbedenTekst(zapis.code) || null,
+    name: bezbedenTekst(dukan.name, 'Дуќан'),
+    address: bezbedenTekst(zapis.address) || null,
+    city: bezbedenTekst(zapis.city) || null,
+    phone: bezbedenTekst(zapis.phone) || null,
     lat: latVrednost,
     lng: lngVrednost,
     is_active: true,
