@@ -3,166 +3,214 @@ import {
   loadLocalAdminPassword,
   loadLocalUsers,
   persistLocalAdminPassword,
+  persistLocalUsers,
 } from '../aplikacija/lokalnaMemorija';
+import type { AppUser } from '../aplikacija/vidoviIRuti';
+import { zemiKorisniciOdBaza } from '../baza/korisniciIDukani';
+import { redVoAppUser } from '../baza/mapiranjeKorisniciIDukani';
 import { zemiOdTabela } from '../baza/supabaseBaranja';
-import { SiteUlogi } from '../vidovi-podatoci/ulogiIDozvoli';
-import {
-  potvrdiAdminUpdateToken,
-  proveriAdminUpdate,
-  SostojbaAdminUpdate,
-} from './adminUpdateProverka';
-import {
-  ispratiBaranjeZaResetLozinka,
-  proveriBlokadaZaLogin,
-  resetirajGresniObidi,
-  seSovpagjaKorisnickoIme,
-  zapisiGresenObid,
-} from './loginPravila';
+
+export type UlogaKorisnik =
+  | 'admin'
+  | 'supervizor'
+  | 'administracija'
+  | 'vozac'
+  | 'komercijalist'
+  | 'magacin';
 
 export interface SesijaKorisnik {
   id: string;
-  firmaId: string;
   korisnickoIme: string;
-  uloga: SiteUlogi;
-  ime: string;
+  uloga: UlogaKorisnik;
+  ime?: string;
+  firmaId: string;
 }
 
-export interface RezultatOdNajava {
-  uspesno: boolean;
-  poraka: string;
-  korisnik?: SesijaKorisnik;
-  adminUpdate?: SostojbaAdminUpdate;
+export interface RezultatNajava {
+  uspeh: boolean;
+  sesija?: SesijaKorisnik;
+  poraka?: string;
 }
 
-interface RedKorisnik {
+interface RedKompanijaLozinka {
   id: string;
-  company_id: string;
-  username: string;
-  password: string;
-  role: SiteUlogi;
-  name?: string;
+  admin_password?: string | null;
 }
 
-function mapirajLokalnaUloga(role: string): SiteUlogi {
-  if (role === 'driver') return 'vozac';
-  if (role === 'warehouse') return 'magacin';
-  if (role === 'supervizor') return 'supervizor';
-  if (role === 'administracija') return 'administracija';
-  if (role === 'admin') return 'admin';
+export function normalizirajKorisnickoIme(vrednost: string): string {
+  return vrednost.trim().toLowerCase();
+}
+
+export function normalizirajLozinka(vrednost: string): string {
+  return vrednost.trim();
+}
+
+function mapirajAppUlogaVoSesijaUloga(
+  uloga: AppUser['role']
+): UlogaKorisnik {
+  if (uloga === 'driver') return 'vozac';
+  if (uloga === 'warehouse') return 'magacin';
+  if (uloga === 'supervizor') return 'supervizor';
+  if (uloga === 'administracija') return 'administracija';
   return 'komercijalist';
 }
 
-function zemiLokalniKorisniciKakoRedovi(vkluciAdmin = true): RedKorisnik[] {
-  const adminLozinka = loadLocalAdminPassword() || DEFAULT_ADMIN_PASSWORD;
-  const adminRed: RedKorisnik = {
-    id: 'local-admin',
-    company_id: 'ag-sembol',
-    username: 'admin',
-    password: adminLozinka,
-    role: 'admin',
-    name: 'Администратор',
-  };
-
-  const lokalni = loadLocalUsers().map((u) => ({
-    id: u.id,
-    company_id: 'ag-sembol',
-    username: u.username,
-    password: u.password,
-    role: mapirajLokalnaUloga(u.role),
-    name: u.name || u.username,
-  }));
-
-  return vkluciAdmin ? [adminRed, ...lokalni] : lokalni;
-}
-
-export async function izvrsiNajava(
-  korisnickoIme: string,
-  lozinka: string
-): Promise<RezultatOdNajava> {
-  const cistoIme = korisnickoIme.trim();
-  const cistaLozinka = lozinka.trim();
-
-  if (!cistoIme || !cistaLozinka) {
-    return {
-      uspesno: false,
-      poraka: 'Внеси корисничко име и лозинка.',
-    };
-  }
-
-  const blokada = proveriBlokadaZaLogin(cistoIme);
-  if (blokada.blokirano) {
-    return {
-      uspesno: false,
-      poraka: `Премногу грешни обиди. Почекај уште ${blokada.preostanatiSekundi} секунди.`,
-    };
-  }
-
-  let siteKorisnici: RedKorisnik[] = zemiLokalniKorisniciKakoRedovi(true);
+export async function zemiAktivnaAdminLozinka(
+  firmaId = 'ag-sembol'
+): Promise<string> {
+  const lokalna = loadLocalAdminPassword();
 
   try {
-    const odSupabase = await zemiOdTabela<RedKorisnik>('app_users');
-    if (Array.isArray(odSupabase) && odSupabase.length > 0) {
-      const bazaAdmin = odSupabase.find(
-        (k) => k.role === 'admin' || seSovpagjaKorisnickoIme('admin', k.username)
-      );
-      if (bazaAdmin && String(bazaAdmin.password || '').trim()) {
-        persistLocalAdminPassword(String(bazaAdmin.password).trim());
-      }
-      const lokalniBezAdmin = zemiLokalniKorisniciKakoRedovi(!bazaAdmin);
-      siteKorisnici = [...odSupabase, ...lokalniBezAdmin];
+    const korisnici = await zemiOdTabela<{
+      id: string;
+      username?: string | null;
+      password?: string | null;
+      role?: string | null;
+    }>('app_users', {
+      company_id: `eq.${firmaId}`,
+      username: 'eq.admin',
+    });
+
+    const adminOdAppUsers = korisnici.find(
+      (k) =>
+        normalizirajKorisnickoIme(String(k.username || '')) === 'admin' &&
+        normalizirajLozinka(String(k.password || '')).length > 0
+    );
+
+    if (adminOdAppUsers?.password) {
+      const bazaLozinka = normalizirajLozinka(String(adminOdAppUsers.password));
+      persistLocalAdminPassword(bazaLozinka);
+      return bazaLozinka;
+    }
+
+    const kompanii = await zemiOdTabela<RedKompanijaLozinka>('companies', {
+      id: `eq.${firmaId}`,
+    });
+    const bazaKompanijaLozinka = kompanii[0]?.admin_password
+      ? normalizirajLozinka(String(kompanii[0].admin_password))
+      : '';
+
+    if (bazaKompanijaLozinka) {
+      persistLocalAdminPassword(bazaKompanijaLozinka);
+      return bazaKompanijaLozinka;
     }
   } catch {
-    // Продолжи со локалните корисници и admin ако базата не е достапна
+    // ако нема мрежа или има грешка при читање, користи локална вредност
   }
 
-  const pronajden = siteKorisnici.find(
-    (k) =>
-      seSovpagjaKorisnickoIme(cistoIme, k.username) &&
-      String(k.password || '').trim() === cistaLozinka
+  return lokalna || DEFAULT_ADMIN_PASSWORD;
+}
+
+export async function sinhronizirajKorisniciVoMemorija(
+  firmaId = 'ag-sembol'
+): Promise<AppUser[]> {
+  const lokalni = loadLocalUsers().filter(
+    (u) => normalizirajKorisnickoIme(u.username) !== 'admin'
   );
 
-  if (!pronajden) {
-    const greska = zapisiGresenObid(cistoIme);
-    const porakaPauza =
-      greska.pauzaMinuti > 0
-        ? ` Воведена е пауза од ${greska.pauzaMinuti} минути.`
-        : '';
+  try {
+    const redovi = await zemiKorisniciOdBaza(firmaId);
+    if (Array.isArray(redovi)) {
+      const mapirani = redovi
+        .filter((r) => normalizirajKorisnickoIme(r.username) !== 'admin')
+        .map(redVoAppUser);
+      persistLocalUsers(mapirani);
+      return mapirani;
+    }
+  } catch {
+    // користи локални корисници ако базата не е достапна
+  }
+
+  return lokalni;
+}
+
+export async function najaviKorisnik(
+  korisnickoImeVnes: string,
+  lozinkaVnes: string,
+  firmaId = 'ag-sembol'
+): Promise<RezultatNajava> {
+  const korisnickoIme = normalizirajKorisnickoIme(korisnickoImeVnes);
+  const lozinka = normalizirajLozinka(lozinkaVnes);
+
+  if (!korisnickoIme) {
     return {
-      uspesno: false,
-      poraka: `Погрешно корисничко име или лозинка (обид бр. ${greska.brojGreski}).${porakaPauza}`,
+      uspeh: false,
+      poraka: 'Внесете корисничко име.',
     };
   }
 
-  resetirajGresniObidi(cistoIme);
-  const firmaId = pronajden.company_id || 'ag-sembol';
+  if (!lozinka) {
+    return {
+      uspeh: false,
+      poraka: 'Внесете лозинка.',
+    };
+  }
 
-  const sesija: SesijaKorisnik = {
-    id: pronajden.id,
-    firmaId,
-    korisnickoIme: pronajden.username,
-    uloga: pronajden.role,
-    ime: pronajden.name || pronajden.username,
-  };
-
-  let adminUpdate: SostojbaAdminUpdate | undefined;
-  if (sesija.uloga === 'admin') {
-    try {
-      adminUpdate = await proveriAdminUpdate(firmaId);
-    } catch {
-      // Игнорирај ако нема конекција
+  if (korisnickoIme === 'admin') {
+    const aktivnaAdminLozinka = await zemiAktivnaAdminLozinka(firmaId);
+    if (lozinka === aktivnaAdminLozinka) {
+      return {
+        uspeh: true,
+        sesija: {
+          id: `admin-${firmaId}`,
+          korisnickoIme: 'admin',
+          uloga: 'admin',
+          ime: 'Администратор',
+          firmaId,
+        },
+      };
     }
+
+    return {
+      uspeh: false,
+      poraka: 'Погрешно корисничко име или лозинка.',
+    };
+  }
+
+  const tekovniKorisnici = loadLocalUsers().filter(
+    (u) => normalizirajKorisnickoIme(u.username) !== 'admin'
+  );
+  const lokalnoPogoduvanje = tekovniKorisnici.find(
+    (k) =>
+      normalizirajKorisnickoIme(k.username) === korisnickoIme &&
+      normalizirajLozinka(k.password) === lozinka
+  );
+
+  if (lokalnoPogoduvanje) {
+    return {
+      uspeh: true,
+      sesija: {
+        id: lokalnoPogoduvanje.id,
+        korisnickoIme: lokalnoPogoduvanje.username,
+        uloga: mapirajAppUlogaVoSesijaUloga(lokalnoPogoduvanje.role),
+        ime: lokalnoPogoduvanje.name,
+        firmaId,
+      },
+    };
+  }
+
+  const osvezeniKorisnici = await sinhronizirajKorisniciVoMemorija(firmaId);
+  const bazaPogoduvanje = osvezeniKorisnici.find(
+    (k) =>
+      normalizirajKorisnickoIme(k.username) === korisnickoIme &&
+      normalizirajLozinka(k.password) === lozinka
+  );
+
+  if (bazaPogoduvanje) {
+    return {
+      uspeh: true,
+      sesija: {
+        id: bazaPogoduvanje.id,
+        korisnickoIme: bazaPogoduvanje.username,
+        uloga: mapirajAppUlogaVoSesijaUloga(bazaPogoduvanje.role),
+        ime: bazaPogoduvanje.name,
+        firmaId,
+      },
+    };
   }
 
   return {
-    uspesno: true,
-    poraka: 'Успешна најава.',
-    korisnik: sesija,
-    adminUpdate,
+    uspeh: false,
+    poraka: 'Погрешно корисничко име или лозинка.',
   };
 }
-
-export {
-  ispratiBaranjeZaResetLozinka,
-  potvrdiAdminUpdateToken,
-  proveriAdminUpdate,
-};
