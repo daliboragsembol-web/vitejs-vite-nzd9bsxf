@@ -7,6 +7,14 @@ import AdminRouteReports, {
   type RouteActivityLogEntry,
 } from './components/AdminRouteReports';
 import type { StoreRecord, NewStoreInput } from './types/store';
+import { LoginEkran } from './login/LoginEkran';
+import type { SesijaKorisnik } from './login/loginUpravuvac';
+import {
+  ispratiIliZacuvajOffline,
+  sinhronizirajOfflineRed,
+} from './offline/offlineSinhronizacija';
+import { SUPERVIZOR_GLAVNO_MENI } from './supervizor/supervizorGlavnoMeni';
+import { ADMINISTRACIJA_GLAVNO_MENI } from './administracija/administracijaGlavnoMeni';
 
 const STORAGE_KEY = 'ag_sembol_stores_v1';
 const USERS_STORAGE_KEY = 'ag_sembol_users_v1';
@@ -21,7 +29,12 @@ const CLOUD_BIN_URL = 'https://api.jsonbin.io/v3/b/6b15ee8575de94618d47ee94';
 const CLOUD_API_KEY =
   '$2a$10$.0LxgnbjkqGLLKbEkbk0GONAeIo2NnTg/bQK.f8FwKe8ZFtTr4r/m';
 
-export type UserRole = 'driver' | 'commercialist' | 'warehouse';
+export type UserRole =
+  | 'driver'
+  | 'commercialist'
+  | 'warehouse'
+  | 'supervizor'
+  | 'administracija';
 
 export type AppUser = {
   id: string;
@@ -117,6 +130,8 @@ function extractLatLngFromStore(st: any): { lat?: number; lng?: number } {
 export function getRoleLabel(role: UserRole): string {
   if (role === 'driver') return 'Шофер';
   if (role === 'warehouse') return 'Магацин';
+  if (role === 'supervizor') return 'Супервизор';
+  if (role === 'administracija') return 'Администрација';
   return 'Комерцијалист';
 }
 
@@ -315,11 +330,7 @@ export default function App() {
   const [isAdminLoggedIn, setIsAdminLoggedIn] = useState(false);
   const [adminTab, setAdminTab] = useState<'manage' | 'reports'>('manage');
   const [activeUser, setActiveUser] = useState<AppUser | null>(null);
-
-  const [loginUsername, setLoginUsername] = useState('');
-  const [loginPassword, setLoginPassword] = useState('');
-  const [loginError, setLoginError] = useState('');
-  const [isLoggingIn, setIsLoggingIn] = useState(false);
+  const [aktivnaFirmaId, setAktivnaFirmaId] = useState<string>('ag-sembol');
 
   const [isSyncing, setIsSyncing] = useState(false);
   const [toast, setToast] = useState<{
@@ -479,6 +490,8 @@ export default function App() {
 
   const pullLatestFromCloud = useCallback(
     async (showMessage = false): Promise<RemotePayload | null> => {
+      await sinhronizirajOfflineRed();
+
       if (!CLOUD_BIN_URL) {
         if (showMessage) {
           notify(
@@ -612,8 +625,32 @@ export default function App() {
         persistLocal(stores, users, driverRoutes, commNotes, trimmed);
         return trimmed;
       });
+
+      void ispratiIliZacuvajOffline('activity_logs', [
+        {
+          id: entry.id,
+          company_id: aktivnaFirmaId,
+          date_key: entry.dateKey || getTodayDateKey(),
+          username: entry.username,
+          role: entry.role,
+          store_id: entry.storeId ?? null,
+          store_code: entry.storeCode ?? null,
+          store_name: entry.storeName ?? null,
+          lat: entry.lat ?? null,
+          lng: entry.lng ?? null,
+          arrived_at: entry.arrivedAt ?? null,
+          departed_at: entry.departedAt ?? null,
+          duration_minutes: entry.durationMinutes ?? 0,
+          leg_distance_km: entry.legDistanceKm ?? 0,
+          is_on_planned_route: entry.isOnPlannedRoute ?? true,
+          status: entry.status ?? null,
+          button_outcome: entry.buttonOutcome ?? null,
+          reason_label: entry.reasonLabel ?? null,
+          private_admin_note: entry.privateAdminNote ?? null,
+        },
+      ]);
     },
-    [stores, users, driverRoutes, commNotes, persistLocal]
+    [stores, users, driverRoutes, commNotes, persistLocal, aktivnaFirmaId]
   );
 
   useEffect(() => {
@@ -743,50 +780,26 @@ export default function App() {
     }));
     const nextStores = [...records, ...stores];
     setStores(nextStores);
-    void pushState(
-      nextStores,
-      users,
-      driverRoutes,
-      commNotes,
-      activityLogs
-    );
+    void pushState(nextStores, users, driverRoutes, commNotes, activityLogs);
   };
 
   const handleUpdateStore = (updated: StoreRecord) => {
     const nextStores = stores.map((s) => (s.id === updated.id ? updated : s));
     setStores(nextStores);
-    void pushState(
-      nextStores,
-      users,
-      driverRoutes,
-      commNotes,
-      activityLogs
-    );
+    void pushState(nextStores, users, driverRoutes, commNotes, activityLogs);
   };
 
   const handleDeleteStore = (storeId: string) => {
     const nextStores = stores.filter((s) => s.id !== storeId);
     setStores(nextStores);
-    void pushState(
-      nextStores,
-      users,
-      driverRoutes,
-      commNotes,
-      activityLogs
-    );
+    void pushState(nextStores, users, driverRoutes, commNotes, activityLogs);
   };
 
   const handleDeleteManyStores = (storeIds: string[]) => {
     const idSet = new Set(storeIds);
     const nextStores = stores.filter((s) => !idSet.has(s.id));
     setStores(nextStores);
-    void pushState(
-      nextStores,
-      users,
-      driverRoutes,
-      commNotes,
-      activityLogs
-    );
+    void pushState(nextStores, users, driverRoutes, commNotes, activityLogs);
   };
 
   const handleAddUser = (user: Omit<AppUser, 'id'>) => {
@@ -796,25 +809,13 @@ export default function App() {
     };
     const nextUsers = [newUser, ...users];
     setUsers(nextUsers);
-    void pushState(
-      stores,
-      nextUsers,
-      driverRoutes,
-      commNotes,
-      activityLogs
-    );
+    void pushState(stores, nextUsers, driverRoutes, commNotes, activityLogs);
   };
 
   const handleDeleteUser = (userId: string) => {
     const nextUsers = users.filter((u) => u.id !== userId);
     setUsers(nextUsers);
-    void pushState(
-      stores,
-      nextUsers,
-      driverRoutes,
-      commNotes,
-      activityLogs
-    );
+    void pushState(stores, nextUsers, driverRoutes, commNotes, activityLogs);
   };
 
   const handleSaveDriverRoute = (plan: DriverRoutePlan) => {
@@ -823,13 +824,7 @@ export default function App() {
       ? driverRoutes.map((r) => (r.id === plan.id ? plan : r))
       : [plan, ...driverRoutes];
     setDriverRoutes(nextRoutes);
-    void pushState(
-      stores,
-      users,
-      nextRoutes,
-      commNotes,
-      activityLogs
-    );
+    void pushState(stores, users, nextRoutes, commNotes, activityLogs);
   };
 
   const handleSaveCommNote = (
@@ -856,111 +851,39 @@ export default function App() {
         ]
       : filtered;
     setCommNotes(nextNotes);
-    void pushState(
-      stores,
-      users,
-      driverRoutes,
-      nextNotes,
-      activityLogs
-    );
+    void pushState(stores, users, driverRoutes, nextNotes, activityLogs);
   };
 
-  const handleLoginSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setLoginError('');
+  const handleUspesnaNajavaOdEkran = (sesija: SesijaKorisnik) => {
+    setAktivnaFirmaId(sesija.firmaId || 'ag-sembol');
 
-    const cleanUser = loginUsername.trim();
-    const cleanPass = loginPassword.trim();
-
-    if (!cleanUser || !cleanPass) {
-      setLoginError('Внесете корисничко име и лозинка.');
+    if (sesija.uloga === 'admin') {
+      setIsAdminLoggedIn(true);
+      setActiveUser(null);
+      void pullLatestFromCloud(false);
       return;
     }
 
-    if (cleanUser.toLowerCase() === 'admin') {
-      const localPass = loadLocalAdminPassword();
-      if (cleanPass === localPass || cleanPass === adminPassword) {
-        setIsAdminLoggedIn(true);
-        setActiveUser(null);
-        setLoginUsername('');
-        setLoginPassword('');
-        void pullLatestFromCloud(false);
-        return;
-      }
+    const podrzanaUloga: UserRole =
+      sesija.uloga === 'vozac'
+        ? 'driver'
+        : sesija.uloga === 'magacin'
+          ? 'warehouse'
+          : sesija.uloga === 'supervizor'
+            ? 'supervizor'
+            : sesija.uloga === 'administracija'
+              ? 'administracija'
+              : 'commercialist';
 
-      setIsLoggingIn(true);
-      let expectedAdminPass = localPass;
-      try {
-        const remote = await pullLatestFromCloud(false);
-        if (remote?.adminPassword && localPass === DEFAULT_ADMIN_PASSWORD) {
-          expectedAdminPass = remote.adminPassword.trim();
-          setAdminPassword(expectedAdminPass);
-          persistLocalAdminPassword(expectedAdminPass);
-        }
-      } catch {
-        // користи локална админ лозинка ако нема интернет
-      } finally {
-        setIsLoggingIn(false);
-      }
-
-      if (cleanPass === expectedAdminPass) {
-        setIsAdminLoggedIn(true);
-        setActiveUser(null);
-        setLoginUsername('');
-        setLoginPassword('');
-        return;
-      }
-
-      setLoginError('Погрешно корисничко име или лозинка.');
-      return;
-    }
-
-    setIsLoggingIn(true);
-    let latestUsers = users;
-    try {
-      const remote = await pullLatestFromCloud(false);
-      if (remote) {
-        latestUsers = remote.users;
-        if (evaluateUpdateRequirement(remote.requiredUpdateToken)) {
-          setIsLoggingIn(false);
-          setLoginError(
-            'Потребно е прво да ја ажурирате апликацијата пред најава.'
-          );
-          return;
-        }
-      }
-    } catch {
-      // продолжи со локалните корисници ако нема интернет во моментот
-    } finally {
-      setIsLoggingIn(false);
-    }
-
-    if (updateRequiredBanner) {
-      setLoginError(
-        'Потребно е прво да ја ажурирате апликацијата пред најава.'
-      );
-      return;
-    }
-
-    const matchedUser = latestUsers.find((u) => {
-      const targetUser = (u.username || u.name || '').trim().toLowerCase();
-      const targetPass = (u.password || '').trim();
-      return (
-        targetUser === cleanUser.toLowerCase() &&
-        targetPass !== '' &&
-        targetPass === cleanPass
-      );
+    setIsAdminLoggedIn(false);
+    setActiveUser({
+      id: sesija.id,
+      username: sesija.korisnickoIme,
+      password: '',
+      role: podrzanaUloga,
+      name: sesija.ime,
     });
-
-    if (matchedUser) {
-      setActiveUser(matchedUser);
-      setIsAdminLoggedIn(false);
-      setLoginUsername('');
-      setLoginPassword('');
-      return;
-    }
-
-    setLoginError('Погрешно корисничко име или лозинка.');
+    void pullLatestFromCloud(false);
   };
 
   const handleLogoutAll = () => {
@@ -968,9 +891,6 @@ export default function App() {
     setActiveUser(null);
     setAdminTab('manage');
     setShowAdminPassModal(false);
-    setLoginUsername('');
-    setLoginPassword('');
-    setLoginError('');
   };
 
   const renderForcedUpdateModal = () => {
@@ -1080,6 +1000,94 @@ export default function App() {
       </div>
     ) : null;
 
+  if (!isAdminLoggedIn && activeUser && activeUser.role === 'supervizor') {
+    return (
+      <div className="min-h-screen bg-slate-100 text-slate-900 p-3 md:p-6">
+        {renderForcedUpdateModal()}
+        <div className="max-w-6xl mx-auto space-y-4">
+          <header className="bg-white rounded-2xl shadow-sm border border-slate-200 px-5 py-4 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h1 className="text-lg md:text-xl font-bold text-slate-900">
+                Аг Сембол — Супервизор (Само извештаи)
+              </h1>
+              <p className="text-xs text-slate-500">
+                Корисник: {activeUser.name || activeUser.username}
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              {SUPERVIZOR_GLAVNO_MENI.filter((m) => m.id === 'izvestai').map(
+                (stavka) => (
+                  <span
+                    key={stavka.id}
+                    className="px-3 py-1.5 rounded-full bg-indigo-50 text-indigo-700 text-xs font-bold"
+                  >
+                    {stavka.naslov}
+                  </span>
+                )
+              )}
+              <button
+                type="button"
+                onClick={handleLogoutAll}
+                className="px-3.5 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold"
+              >
+                Одјави се
+              </button>
+            </div>
+          </header>
+          <AdminRouteReports
+            stores={stores}
+            activityLogs={combinedActivityLogs}
+            users={users}
+          />
+        </div>
+      </div>
+    );
+  }
+
+  if (!isAdminLoggedIn && activeUser && activeUser.role === 'administracija') {
+    return (
+      <div className="min-h-screen bg-slate-100 text-slate-900 p-3 md:p-6">
+        {renderForcedUpdateModal()}
+        <div className="max-w-5xl mx-auto space-y-4">
+          <header className="bg-white rounded-2xl shadow-sm border border-slate-200 px-5 py-4 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h1 className="text-lg md:text-xl font-bold text-slate-900">
+                Аг Сембол — Администрација
+              </h1>
+              <p className="text-xs text-slate-500">
+                Корисник: {activeUser.name || activeUser.username}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={handleLogoutAll}
+              className="px-3.5 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold"
+            >
+              Одјави се
+            </button>
+          </header>
+          <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 space-y-3">
+            <h2 className="text-sm font-extrabold text-slate-800">
+              Достапни опции за администрација
+            </h2>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {ADMINISTRACIJA_GLAVNO_MENI.filter(
+                (stavka) => stavka.id !== 'odjava'
+              ).map((stavka) => (
+                <div
+                  key={stavka.id}
+                  className="p-4 rounded-xl border border-slate-200 bg-slate-50 text-sm font-semibold text-slate-700"
+                >
+                  {stavka.naslov}
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   if (!isAdminLoggedIn && activeUser && activeUser.role === 'driver') {
     return (
       <div className="min-h-screen bg-slate-100 text-slate-900 p-3 md:p-6">
@@ -1149,89 +1157,11 @@ export default function App() {
 
   if (!isAdminLoggedIn) {
     return (
-      <div className="min-h-screen bg-slate-100 text-slate-900 flex items-center justify-center p-4">
+      <div className="min-h-screen bg-slate-100 text-slate-900 p-4">
         {renderForcedUpdateModal()}
-        <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-6 max-w-md w-full space-y-5">
-          <div className="text-center space-y-1">
-            <h1 className="text-xl font-bold text-slate-900">
-              Аг Сембол — Дистрибуција и Рути
-            </h1>
-            <p className="text-sm text-slate-600">
-              Внесете корисничко име и лозинка за најава.
-            </p>
-          </div>
-
-          {updateRequiredBanner && (
-            <div className="rounded-xl bg-amber-50 border border-amber-300 p-3 text-center space-y-2">
-              <div className="text-xs font-extrabold text-amber-950">
-                Потребно е ажурирање пред најава
-              </div>
-              <button
-                type="button"
-                onClick={() => void handleApplyForcedUpdate()}
-                className="w-full py-2 px-3 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-extrabold"
-              >
-                Освежи / Update сега
-              </button>
-            </div>
-          )}
-
-          <form
-            onSubmit={(e) => void handleLoginSubmit(e)}
-            className="space-y-4 border-t border-slate-100 pt-4"
-          >
-            <div>
-              <label
-                htmlFor="login-username"
-                className="block text-xs font-semibold text-slate-700 mb-1"
-              >
-                Корисничко име
-              </label>
-              <input
-                id="login-username"
-                type="text"
-                autoComplete="username"
-                value={loginUsername}
-                onChange={(e) => setLoginUsername(e.target.value)}
-                placeholder="Внесете корисничко име..."
-                className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
-              />
-            </div>
-
-            <div>
-              <label
-                htmlFor="login-password"
-                className="block text-xs font-semibold text-slate-700 mb-1"
-              >
-                Лозинка
-              </label>
-              <input
-                id="login-password"
-                type="password"
-                autoComplete="current-password"
-                value={loginPassword}
-                onChange={(e) => setLoginPassword(e.target.value)}
-                placeholder="Внесете лозинка..."
-                className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
-              />
-            </div>
-
-            {loginError && (
-              <div className="rounded-xl bg-rose-50 border border-rose-200 px-3 py-2 text-xs font-semibold text-rose-700">
-                {loginError}
-              </div>
-            )}
-
-            <button
-              type="submit"
-              disabled={isLoggingIn || isSyncing}
-              className="w-full px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-sm font-bold transition-colors"
-            >
-              {isLoggingIn ? 'Се проверува и освежува...' : 'Најави се'}
-            </button>
-          </form>
-
-          <div className="border-t border-slate-100 pt-3 flex items-center justify-between text-xs text-slate-500">
+        <div className="max-w-md mx-auto space-y-4">
+          <LoginEkran priUspesnaNajava={handleUspesnaNajavaOdEkran} />
+          <div className="bg-white rounded-xl border border-slate-200 px-4 py-3 flex items-center justify-between text-xs text-slate-600">
             <span>Синхронизација со база:</span>
             <button
               type="button"
