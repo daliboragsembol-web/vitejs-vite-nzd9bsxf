@@ -13,301 +13,61 @@ import {
   ispratiIliZacuvajOffline,
   sinhronizirajOfflineRed,
 } from './offline/offlineSinhronizacija';
-import { SUPERVIZOR_GLAVNO_MENI } from './supervizor/supervizorGlavnoMeni';
-import { ADMINISTRACIJA_GLAVNO_MENI } from './administracija/administracijaGlavnoMeni';
 import {
   povleciKorisniciIDukaniOdSupabase,
   zacuvajSiteDukaniVoSupabase,
   zacuvajSiteKorisniciVoSupabase,
 } from './baza/sinhronizacijaKorisniciIDukani';
+import {
+  extractLatLngFromStore,
+  getRoleLabel,
+  getTodayDateKey,
+  timestampToDateKey,
+  type AppUser,
+  type CommercialistDeliveryNote,
+  type DelayReasonType,
+  type DriverRoutePlan,
+  type DriverRouteStop,
+  type RemotePayload,
+  type UnloadedReasonType,
+  type UserRole,
+} from './aplikacija/vidoviIRuti';
+import {
+  DEFAULT_ADMIN_PASSWORD,
+  getLocalUpdateToken,
+  loadLocalActivityLogs,
+  loadLocalAdminPassword,
+  loadLocalCommNotes,
+  loadLocalRoutes,
+  loadLocalStores,
+  loadLocalUsers,
+  mergeActivityLogs,
+  persistLocal,
+  persistLocalAdminPassword,
+  setLocalUpdateToken,
+} from './aplikacija/lokalnaMemorija';
+import {
+  fetchFromCloud,
+  imaKonfiguriranOblakLink,
+  saveToCloud,
+} from './aplikacija/oblakKlient';
+import {
+  AdministracijaEkran,
+  AdminPasswordModal,
+  ForcedUpdateModal,
+  SupervizorEkran,
+} from './aplikacija/ulogiEkrani';
 
-const STORAGE_KEY = 'ag_sembol_stores_v1';
-const USERS_STORAGE_KEY = 'ag_sembol_users_v1';
-const ROUTES_STORAGE_KEY = 'ag_sembol_driver_routes_v1';
-const COMM_NOTES_STORAGE_KEY = 'ag_sembol_comm_notes_v1';
-const ACTIVITY_LOGS_STORAGE_KEY = 'ag_sembol_activity_logs_v1';
-const CLIENT_UPDATE_TOKEN_KEY = 'ag_sembol_client_update_token_v1';
-const ADMIN_PASSWORD_STORAGE_KEY = 'ag_sembol_admin_password_v1';
-const DEFAULT_ADMIN_PASSWORD = '0000';
-
-const CLOUD_BIN_URL = 'https://api.jsonbin.io/v3/b/6b15ee8575de94618d47ee94';
-const CLOUD_API_KEY =
-  '$2a$10$.0LxgnbjkqGLLKbEkbk0GONAeIo2NnTg/bQK.f8FwKe8ZFtTr4r/m';
-
-export type UserRole =
-  | 'driver'
-  | 'commercialist'
-  | 'warehouse'
-  | 'supervizor'
-  | 'administracija';
-
-export type AppUser = {
-  id: string;
-  username: string;
-  password: string;
-  role: UserRole;
-  name?: string;
+export { getRoleLabel, getTodayDateKey };
+export type {
+  AppUser,
+  CommercialistDeliveryNote,
+  DelayReasonType,
+  DriverRoutePlan,
+  DriverRouteStop,
+  UnloadedReasonType,
+  UserRole,
 };
-
-export type DelayReasonType =
-  | 'Не ја сака робата'
-  | 'Нема пари'
-  | 'Затворен дуќан'
-  | 'Погрешна локација'
-  | 'Останато';
-
-export type UnloadedReasonType =
-  | 'Нема место'
-  | 'Не е во рута за носење'
-  | 'Шоферот не ја зел'
-  | 'Опис';
-
-export type DriverRouteStop = {
-  storeId: string;
-  deliveryStatus?: 'pending' | 'completed' | 'delayed';
-  delayReason?: DelayReasonType;
-  delayNote?: string;
-  warehouseStatus?: 'pending' | 'loaded' | 'unloaded';
-  unloadedReason?: UnloadedReasonType;
-  unloadedNote?: string;
-};
-
-export type DriverRoutePlan = {
-  id: string;
-  driverUsername: string;
-  createdAt: number;
-  updatedAt: number;
-  isActive: boolean;
-  fullRouteLoaded?: boolean;
-  stops: DriverRouteStop[];
-};
-
-export type CommercialistDeliveryNote = {
-  id: string;
-  storeId: string;
-  commercialistUsername: string;
-  dateKey: string;
-  noteText: string;
-  createdAt: number;
-};
-
-type RemotePayload = {
-  stores: StoreRecord[];
-  users: AppUser[];
-  driverRoutes?: DriverRoutePlan[];
-  commNotes?: CommercialistDeliveryNote[];
-  activityLogs?: RouteActivityLogEntry[];
-  requiredUpdateToken?: string;
-  adminPassword?: string;
-  updatedAt?: number;
-};
-
-export function getTodayDateKey(): string {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, '0');
-  const d = String(now.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
-}
-
-function timestampToDateKey(ts?: number): string {
-  const d = new Date(typeof ts === 'number' && ts > 0 ? ts : Date.now());
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
-}
-
-function extractLatLngFromStore(st: any): { lat?: number; lng?: number } {
-  if (!st) return {};
-  if (typeof st.lat === 'number' && typeof st.lng === 'number') {
-    return { lat: st.lat, lng: st.lng };
-  }
-  const raw = String(st.location || st.coords || st.coordinates || '').trim();
-  const match = raw.match(/(-?\d{1,2}\.\d+)\s*,\s*(-?\d{1,3}\.\d+)/);
-  if (!match) return {};
-  const lat = Number.parseFloat(match[1]);
-  const lng = Number.parseFloat(match[2]);
-  if (Number.isNaN(lat) || Number.isNaN(lng)) return {};
-  return { lat, lng };
-}
-
-export function getRoleLabel(role: UserRole): string {
-  if (role === 'driver') return 'Шофер';
-  if (role === 'warehouse') return 'Магацин';
-  if (role === 'supervizor') return 'Супервизор';
-  if (role === 'administracija') return 'Администрација';
-  return 'Комерцијалист';
-}
-
-function loadLocalStores(): StoreRecord[] {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
-}
-
-function loadLocalUsers(): AppUser[] {
-  try {
-    const raw = localStorage.getItem(USERS_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
-}
-
-function loadLocalRoutes(): DriverRoutePlan[] {
-  try {
-    const raw = localStorage.getItem(ROUTES_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
-}
-
-function loadLocalCommNotes(): CommercialistDeliveryNote[] {
-  try {
-    const raw = localStorage.getItem(COMM_NOTES_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
-}
-
-function loadLocalActivityLogs(): RouteActivityLogEntry[] {
-  try {
-    const raw = localStorage.getItem(ACTIVITY_LOGS_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
-}
-
-function loadLocalAdminPassword(): string {
-  try {
-    const saved = localStorage.getItem(ADMIN_PASSWORD_STORAGE_KEY);
-    return saved && saved.trim() ? saved.trim() : DEFAULT_ADMIN_PASSWORD;
-  } catch {
-    return DEFAULT_ADMIN_PASSWORD;
-  }
-}
-
-function persistLocalAdminPassword(password: string): void {
-  try {
-    localStorage.setItem(ADMIN_PASSWORD_STORAGE_KEY, password.trim());
-  } catch {
-    // игнорирај
-  }
-}
-
-function getLocalUpdateToken(): string {
-  try {
-    return localStorage.getItem(CLIENT_UPDATE_TOKEN_KEY) || '';
-  } catch {
-    return '';
-  }
-}
-
-function setLocalUpdateToken(token: string): void {
-  try {
-    localStorage.setItem(CLIENT_UPDATE_TOKEN_KEY, token);
-  } catch {
-    // игнорирај
-  }
-}
-
-function mergeActivityLogs(
-  localList: RouteActivityLogEntry[],
-  remoteList: RouteActivityLogEntry[]
-): RouteActivityLogEntry[] {
-  const byId = new Map<string, RouteActivityLogEntry>();
-  remoteList.forEach((item) => {
-    if (item?.id) byId.set(item.id, item);
-  });
-  localList.forEach((item) => {
-    if (item?.id) {
-      const existing = byId.get(item.id);
-      byId.set(item.id, existing ? { ...existing, ...item } : item);
-    }
-  });
-  return Array.from(byId.values()).slice(0, 1500);
-}
-
-async function fetchFromCloud(): Promise<RemotePayload | null> {
-  if (!CLOUD_BIN_URL) return null;
-
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-  };
-  if (CLOUD_API_KEY) {
-    headers['X-Master-Key'] = CLOUD_API_KEY;
-  }
-
-  const res = await fetch(CLOUD_BIN_URL, {
-    method: 'GET',
-    headers,
-    cache: 'no-store',
-  });
-  if (!res.ok) {
-    throw new Error(`HTTP ${res.status}`);
-  }
-
-  const json = await res.json();
-  const record = json?.record ?? json;
-
-  return {
-    stores: Array.isArray(record?.stores) ? record.stores : [],
-    users: Array.isArray(record?.users) ? record.users : [],
-    driverRoutes: Array.isArray(record?.driverRoutes)
-      ? record.driverRoutes
-      : [],
-    commNotes: Array.isArray(record?.commNotes) ? record.commNotes : [],
-    activityLogs: Array.isArray(record?.activityLogs)
-      ? record.activityLogs
-      : [],
-    requiredUpdateToken:
-      typeof record?.requiredUpdateToken === 'string'
-        ? record.requiredUpdateToken
-        : '',
-    adminPassword:
-      typeof record?.adminPassword === 'string' && record.adminPassword.trim()
-        ? record.adminPassword.trim()
-        : '',
-    updatedAt: typeof record?.updatedAt === 'number' ? record.updatedAt : 0,
-  };
-}
-
-async function saveToCloud(payload: RemotePayload): Promise<void> {
-  if (!CLOUD_BIN_URL) return;
-
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-  };
-  if (CLOUD_API_KEY) {
-    headers['X-Master-Key'] = CLOUD_API_KEY;
-  }
-
-  const res = await fetch(CLOUD_BIN_URL, {
-    method: 'PUT',
-    headers,
-    body: JSON.stringify(payload),
-  });
-  if (!res.ok) {
-    throw new Error(`HTTP ${res.status}`);
-  }
-}
 
 export default function App() {
   const [stores, setStores] = useState<StoreRecord[]>(loadLocalStores);
@@ -320,22 +80,14 @@ export default function App() {
     loadLocalActivityLogs
   );
 
-  const [adminPassword, setAdminPassword] = useState<string>(
-    loadLocalAdminPassword
-  );
-  const [showAdminPassModal, setShowAdminPassModal] = useState<boolean>(false);
-  const [newAdminPassInput, setNewAdminPassInput] = useState<string>('');
-  const [confirmAdminPassInput, setConfirmAdminPassInput] =
-    useState<string>('');
-
-  const [requiredUpdateToken, setRequiredUpdateToken] = useState<string>('');
-  const [updateRequiredBanner, setUpdateRequiredBanner] =
-    useState<boolean>(false);
+  const [showAdminPassModal, setShowAdminPassModal] = useState(false);
+  const [requiredUpdateToken, setRequiredUpdateToken] = useState('');
+  const [updateRequiredBanner, setUpdateRequiredBanner] = useState(false);
 
   const [isAdminLoggedIn, setIsAdminLoggedIn] = useState(false);
   const [adminTab, setAdminTab] = useState<'manage' | 'reports'>('manage');
   const [activeUser, setActiveUser] = useState<AppUser | null>(null);
-  const [aktivnaFirmaId, setAktivnaFirmaId] = useState<string>('ag-sembol');
+  const [aktivnaFirmaId, setAktivnaFirmaId] = useState('ag-sembol');
 
   const [isSyncing, setIsSyncing] = useState(false);
   const [toast, setToast] = useState<{
@@ -365,12 +117,9 @@ export default function App() {
       setUpdateRequiredBanner(false);
       return false;
     }
-    if (localToken !== cleanRemote) {
-      setUpdateRequiredBanner(true);
-      return true;
-    }
-    setUpdateRequiredBanner(false);
-    return false;
+    const imaRazlika = localToken !== cleanRemote;
+    setUpdateRequiredBanner(imaRazlika);
+    return imaRazlika;
   }, []);
 
   const handleApplyForcedUpdate = async () => {
@@ -383,37 +132,10 @@ export default function App() {
         await Promise.all(names.map((name) => caches.delete(name)));
       }
     } catch {
-      // игнорирај ако прелистувачот не дозволува caches API
+      // игнорирај
     }
     window.location.reload();
   };
-
-  const persistLocal = useCallback(
-    (
-      nextStores: StoreRecord[],
-      nextUsers: AppUser[],
-      nextRoutes: DriverRoutePlan[],
-      nextCommNotes: CommercialistDeliveryNote[],
-      nextLogs: RouteActivityLogEntry[]
-    ) => {
-      try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(nextStores));
-        localStorage.setItem(USERS_STORAGE_KEY, JSON.stringify(nextUsers));
-        localStorage.setItem(ROUTES_STORAGE_KEY, JSON.stringify(nextRoutes));
-        localStorage.setItem(
-          COMM_NOTES_STORAGE_KEY,
-          JSON.stringify(nextCommNotes)
-        );
-        localStorage.setItem(
-          ACTIVITY_LOGS_STORAGE_KEY,
-          JSON.stringify(nextLogs)
-        );
-      } catch {
-        // игнорирај ако локалната меморија е полна
-      }
-    },
-    []
-  );
 
   const pushState = useCallback(
     async (
@@ -438,7 +160,7 @@ export default function App() {
       if (overrideAdminPass !== undefined && overrideAdminPass.trim()) {
         persistLocalAdminPassword(overrideAdminPass.trim());
       }
-      if (!CLOUD_BIN_URL) return;
+      if (!imaKonfiguriranOblakLink()) return;
 
       try {
         setIsSyncing(true);
@@ -493,27 +215,20 @@ export default function App() {
         setIsSyncing(false);
       }
     },
-    [persistLocal, notify, requiredUpdateToken, aktivnaFirmaId]
+    [notify, requiredUpdateToken, aktivnaFirmaId]
   );
 
   const pullLatestFromCloud = useCallback(
     async (showMessage = false): Promise<RemotePayload | null> => {
       await sinhronizirajOfflineRed();
-
       const odSupabase = await povleciKorisniciIDukaniOdSupabase(
         aktivnaFirmaId
       );
 
-      if (!CLOUD_BIN_URL) {
-        if (odSupabase.dukani && odSupabase.dukani.length > 0) {
-          setStores(odSupabase.dukani);
-        }
-        if (odSupabase.korisnici && odSupabase.korisnici.length > 0) {
-          setUsers(odSupabase.korisnici);
-        }
-        if (showMessage) {
-          notify('success', 'Повлечени се податоци од Supabase.');
-        }
+      if (!imaKonfiguriranOblakLink()) {
+        if (odSupabase.dukani?.length) setStores(odSupabase.dukani);
+        if (odSupabase.korisnici?.length) setUsers(odSupabase.korisnici);
+        if (showMessage) notify('success', 'Повлечени се податоци од Supabase.');
         return null;
       }
 
@@ -533,20 +248,15 @@ export default function App() {
 
         const localPass = loadLocalAdminPassword();
         if (remote.adminPassword && localPass === DEFAULT_ADMIN_PASSWORD) {
-          setAdminPassword(remote.adminPassword);
           persistLocalAdminPassword(remote.adminPassword);
-        } else {
-          setAdminPassword(localPass);
         }
 
-        const krajniStores =
-          odSupabase.dukani && odSupabase.dukani.length > 0
-            ? odSupabase.dukani
-            : remote.stores;
-        const krajniUsers =
-          odSupabase.korisnici && odSupabase.korisnici.length > 0
-            ? odSupabase.korisnici
-            : remote.users;
+        const krajniStores = odSupabase.dukani?.length
+          ? odSupabase.dukani
+          : remote.stores;
+        const krajniUsers = odSupabase.korisnici?.length
+          ? odSupabase.korisnici
+          : remote.users;
 
         setStores(krajniStores);
         setUsers(krajniUsers);
@@ -561,10 +271,7 @@ export default function App() {
           nextLogs
         );
         if (showMessage) {
-          notify(
-            'success',
-            `Повлечени се ${krajniStores.length} дуќани.`
-          );
+          notify('success', `Повлечени се ${krajniStores.length} дуќани.`);
         }
         return remote;
       } catch {
@@ -576,13 +283,7 @@ export default function App() {
         setIsSyncing(false);
       }
     },
-    [
-      activityLogs,
-      persistLocal,
-      notify,
-      evaluateUpdateRequirement,
-      aktivnaFirmaId,
-    ]
+    [activityLogs, notify, evaluateUpdateRequirement, aktivnaFirmaId]
   );
 
   useEffect(() => {
@@ -609,26 +310,21 @@ export default function App() {
     );
   };
 
-  const handleSaveNewAdminPassword = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const cleanNew = newAdminPassInput.trim();
-    const cleanConfirm = confirmAdminPassInput.trim();
-
+  const handleSaveNewAdminPassword = async (
+    novaLozinka: string,
+    potvrda: string
+  ): Promise<boolean> => {
+    const cleanNew = novaLozinka.trim();
     if (cleanNew.length < 4) {
       notify('error', 'Новата лозинка мора да има барем 4 знаци.');
-      return;
+      return false;
     }
-    if (cleanNew !== cleanConfirm) {
+    if (cleanNew !== potvrda.trim()) {
       notify('error', 'Лозинките не се совпаѓаат.');
-      return;
+      return false;
     }
-
-    setAdminPassword(cleanNew);
     persistLocalAdminPassword(cleanNew);
     setShowAdminPassModal(false);
-    setNewAdminPassInput('');
-    setConfirmAdminPassInput('');
-
     await pushState(
       stores,
       users,
@@ -639,12 +335,12 @@ export default function App() {
       cleanNew
     );
     notify('success', 'Админ лозинката е успешно променета.');
+    return true;
   };
 
   const handleRecordActivityLog = useCallback(
     (entry: RouteActivityLogEntry) => {
       if (!entry?.id) return;
-
       setActivityLogs((prev) => {
         const idx = prev.findIndex((item) => item.id === entry.id);
         const updated =
@@ -680,89 +376,30 @@ export default function App() {
         },
       ]);
     },
-    [stores, users, driverRoutes, commNotes, persistLocal, aktivnaFirmaId]
+    [stores, users, driverRoutes, commNotes, aktivnaFirmaId]
   );
 
   useEffect(() => {
-    if (!CLOUD_BIN_URL || activityLogs.length === 0) return;
-
+    if (!imaKonfiguriranOblakLink() || activityLogs.length === 0) return;
     const timer = setTimeout(() => {
-      void (async () => {
-        try {
-          let mergedLogs = activityLogs;
-          let activeToken = requiredUpdateToken;
-          const currentLocalPass = loadLocalAdminPassword();
-          let activeAdminPass = currentLocalPass;
-          try {
-            const latestRemote = await fetchFromCloud();
-            if (latestRemote?.activityLogs?.length) {
-              mergedLogs = mergeActivityLogs(
-                activityLogs,
-                latestRemote.activityLogs
-              );
-            }
-            if (latestRemote?.requiredUpdateToken) {
-              activeToken = latestRemote.requiredUpdateToken;
-              setRequiredUpdateToken(activeToken);
-              evaluateUpdateRequirement(activeToken);
-            }
-            if (
-              latestRemote?.adminPassword &&
-              currentLocalPass === DEFAULT_ADMIN_PASSWORD
-            ) {
-              activeAdminPass = latestRemote.adminPassword.trim();
-              setAdminPassword(activeAdminPass);
-              persistLocalAdminPassword(activeAdminPass);
-            }
-          } catch {
-            // тивко игнорирај
-          }
-          await saveToCloud({
-            stores,
-            users,
-            driverRoutes,
-            commNotes,
-            activityLogs: mergedLogs,
-            requiredUpdateToken: activeToken,
-            adminPassword: activeAdminPass,
-            updatedAt: Date.now(),
-          });
-        } catch {
-          // тивко игнорирај при позадински GPS sync
-        }
-      })();
+      void pushState(stores, users, driverRoutes, commNotes, activityLogs);
     }, 10000);
-
     return () => clearTimeout(timer);
-  }, [
-    activityLogs,
-    stores,
-    users,
-    driverRoutes,
-    commNotes,
-    requiredUpdateToken,
-    evaluateUpdateRequirement,
-  ]);
+  }, [activityLogs, stores, users, driverRoutes, commNotes, pushState]);
 
   const combinedActivityLogs = useMemo<RouteActivityLogEntry[]>(() => {
-    if (activityLogs.length > 0) {
-      return activityLogs;
-    }
-
+    if (activityLogs.length > 0) return activityLogs;
     const storeById = new Map<string, any>();
     stores.forEach((s: any) => {
       if (s?.id) storeById.set(String(s.id), s);
     });
 
     const entries: RouteActivityLogEntry[] = [];
-
     driverRoutes.forEach((plan) => {
       const dateKey = timestampToDateKey(plan.updatedAt || plan.createdAt);
-      const stops = Array.isArray(plan.stops) ? plan.stops : [];
-      stops.forEach((stop, idx) => {
+      (Array.isArray(plan.stops) ? plan.stops : []).forEach((stop, idx) => {
         const st: any = storeById.get(String(stop.storeId));
         const coords = extractLatLngFromStore(st);
-        const isPlanned = Boolean(st || stop.storeId);
         entries.push({
           id: `${plan.id}-${stop.storeId}-${idx}`,
           dateKey,
@@ -774,7 +411,7 @@ export default function App() {
           lat: coords.lat,
           lng: coords.lng,
           durationMinutes: 0,
-          isOnPlannedRoute: isPlanned,
+          isOnPlannedRoute: Boolean(st || stop.storeId),
           status: stop.deliveryStatus || 'pending',
         });
       });
@@ -886,7 +523,6 @@ export default function App() {
 
   const handleUspesnaNajavaOdEkran = (sesija: SesijaKorisnik) => {
     setAktivnaFirmaId(sesija.firmaId || 'ag-sembol');
-
     if (sesija.uloga === 'admin') {
       setIsAdminLoggedIn(true);
       setActiveUser(null);
@@ -923,100 +559,6 @@ export default function App() {
     setShowAdminPassModal(false);
   };
 
-  const renderForcedUpdateModal = () => {
-    if (!updateRequiredBanner || isAdminLoggedIn) return null;
-    return (
-      <div className="fixed inset-0 z-50 bg-slate-900/75 flex items-center justify-center p-4">
-        <div className="bg-white rounded-2xl border-2 border-amber-400 max-w-md w-full p-6 text-center space-y-4 shadow-2xl">
-          <div className="text-lg font-extrabold text-slate-900">
-            Достапна е нова верзија (Update)
-          </div>
-          <p className="text-sm text-slate-600">
-            Администраторот објави нови измени. Кликнете на копчето подолу за
-            освежување пред да продолжите со работа.
-          </p>
-          <button
-            type="button"
-            onClick={() => void handleApplyForcedUpdate()}
-            className="w-full py-3 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-extrabold shadow-sm"
-          >
-            Ажурирај апликација сега (Update)
-          </button>
-        </div>
-      </div>
-    );
-  };
-
-  const renderAdminPasswordModal = () => {
-    if (!showAdminPassModal || !isAdminLoggedIn) return null;
-    return (
-      <div
-        className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4"
-        onClick={() => setShowAdminPassModal(false)}
-      >
-        <form
-          onSubmit={(e) => void handleSaveNewAdminPassword(e)}
-          onClick={(e) => e.stopPropagation()}
-          className="bg-white rounded-2xl border border-slate-200 max-w-md w-full p-5 space-y-4 shadow-xl"
-        >
-          <div className="text-base font-extrabold text-slate-900">
-            Промена на админ лозинка
-          </div>
-
-          <div className="space-y-3">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Нова лозинка (минимум 4 знаци)
-              </label>
-              <input
-                type="password"
-                autoFocus
-                value={newAdminPassInput}
-                onChange={(e) => setNewAdminPassInput(e.target.value)}
-                placeholder="Внесете нова лозинка..."
-                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Потврди нова лозинка
-              </label>
-              <input
-                type="password"
-                value={confirmAdminPassInput}
-                onChange={(e) => setConfirmAdminPassInput(e.target.value)}
-                placeholder="Повторете ја новата лозинка..."
-                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
-              />
-            </div>
-          </div>
-
-          <div className="flex items-center justify-end gap-2 pt-1">
-            <button
-              type="button"
-              onClick={() => {
-                setShowAdminPassModal(false);
-                setNewAdminPassInput('');
-                setConfirmAdminPassInput('');
-              }}
-              className="px-3.5 py-2 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold"
-            >
-              Откажи
-            </button>
-            <button
-              type="submit"
-              disabled={isSyncing}
-              className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-xs font-extrabold"
-            >
-              Зачувај лозинка
-            </button>
-          </div>
-        </form>
-      </div>
-    );
-  };
-
   const renderToast = () =>
     toast ? (
       <div
@@ -1030,98 +572,43 @@ export default function App() {
       </div>
     ) : null;
 
-  if (!isAdminLoggedIn && activeUser && activeUser.role === 'supervizor') {
+  if (!isAdminLoggedIn && activeUser?.role === 'supervizor') {
     return (
       <div className="min-h-screen bg-slate-100 text-slate-900 p-3 md:p-6">
-        {renderForcedUpdateModal()}
-        <div className="max-w-6xl mx-auto space-y-4">
-          <header className="bg-white rounded-2xl shadow-sm border border-slate-200 px-5 py-4 flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h1 className="text-lg md:text-xl font-bold text-slate-900">
-                Аг Сембол — Супервизор (Само извештаи)
-              </h1>
-              <p className="text-xs text-slate-500">
-                Корисник: {activeUser.name || activeUser.username}
-              </p>
-            </div>
-            <div className="flex items-center gap-2">
-              {SUPERVIZOR_GLAVNO_MENI.filter((m) => m.id === 'izvestai').map(
-                (stavka) => (
-                  <span
-                    key={stavka.id}
-                    className="px-3 py-1.5 rounded-full bg-indigo-50 text-indigo-700 text-xs font-bold"
-                  >
-                    {stavka.naslov}
-                  </span>
-                )
-              )}
-              <button
-                type="button"
-                onClick={handleLogoutAll}
-                className="px-3.5 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold"
-              >
-                Одјави се
-              </button>
-            </div>
-          </header>
-          <AdminRouteReports
-            stores={stores}
-            activityLogs={combinedActivityLogs}
-            users={users}
-          />
-        </div>
+        <ForcedUpdateModal
+          prikazan={updateRequiredBanner}
+          onApply={handleApplyForcedUpdate}
+        />
+        <SupervizorEkran
+          user={activeUser}
+          stores={stores}
+          activityLogs={combinedActivityLogs}
+          users={users}
+          onLogout={handleLogoutAll}
+        />
       </div>
     );
   }
 
-  if (!isAdminLoggedIn && activeUser && activeUser.role === 'administracija') {
+  if (!isAdminLoggedIn && activeUser?.role === 'administracija') {
     return (
       <div className="min-h-screen bg-slate-100 text-slate-900 p-3 md:p-6">
-        {renderForcedUpdateModal()}
-        <div className="max-w-5xl mx-auto space-y-4">
-          <header className="bg-white rounded-2xl shadow-sm border border-slate-200 px-5 py-4 flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h1 className="text-lg md:text-xl font-bold text-slate-900">
-                Аг Сембол — Администрација
-              </h1>
-              <p className="text-xs text-slate-500">
-                Корисник: {activeUser.name || activeUser.username}
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={handleLogoutAll}
-              className="px-3.5 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold"
-            >
-              Одјави се
-            </button>
-          </header>
-          <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 space-y-3">
-            <h2 className="text-sm font-extrabold text-slate-800">
-              Достапни опции за администрација
-            </h2>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {ADMINISTRACIJA_GLAVNO_MENI.filter(
-                (stavka) => stavka.id !== 'odjava'
-              ).map((stavka) => (
-                <div
-                  key={stavka.id}
-                  className="p-4 rounded-xl border border-slate-200 bg-slate-50 text-sm font-semibold text-slate-700"
-                >
-                  {stavka.naslov}
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
+        <ForcedUpdateModal
+          prikazan={updateRequiredBanner}
+          onApply={handleApplyForcedUpdate}
+        />
+        <AdministracijaEkran user={activeUser} onLogout={handleLogoutAll} />
       </div>
     );
   }
 
-  if (!isAdminLoggedIn && activeUser && activeUser.role === 'driver') {
+  if (!isAdminLoggedIn && activeUser?.role === 'driver') {
     return (
       <div className="min-h-screen bg-slate-100 text-slate-900 p-3 md:p-6">
-        {renderForcedUpdateModal()}
+        <ForcedUpdateModal
+          prikazan={updateRequiredBanner}
+          onApply={handleApplyForcedUpdate}
+        />
         <div className="max-w-5xl mx-auto space-y-4">
           {renderToast()}
           <DriverWorkspace
@@ -1141,10 +628,13 @@ export default function App() {
     );
   }
 
-  if (!isAdminLoggedIn && activeUser && activeUser.role === 'commercialist') {
+  if (!isAdminLoggedIn && activeUser?.role === 'commercialist') {
     return (
       <div className="min-h-screen bg-slate-100 text-slate-900 p-3 md:p-6">
-        {renderForcedUpdateModal()}
+        <ForcedUpdateModal
+          prikazan={updateRequiredBanner}
+          onApply={handleApplyForcedUpdate}
+        />
         <div className="max-w-5xl mx-auto space-y-4">
           {renderToast()}
           <CommercialistWorkspace
@@ -1164,10 +654,13 @@ export default function App() {
     );
   }
 
-  if (!isAdminLoggedIn && activeUser && activeUser.role === 'warehouse') {
+  if (!isAdminLoggedIn && activeUser?.role === 'warehouse') {
     return (
       <div className="min-h-screen bg-slate-100 text-slate-900 p-3 md:p-6">
-        {renderForcedUpdateModal()}
+        <ForcedUpdateModal
+          prikazan={updateRequiredBanner}
+          onApply={handleApplyForcedUpdate}
+        />
         <div className="max-w-5xl mx-auto space-y-4">
           {renderToast()}
           <WarehouseWorkspace
@@ -1188,7 +681,10 @@ export default function App() {
   if (!isAdminLoggedIn) {
     return (
       <div className="min-h-screen bg-slate-100 text-slate-900 p-4">
-        {renderForcedUpdateModal()}
+        <ForcedUpdateModal
+          prikazan={updateRequiredBanner}
+          onApply={handleApplyForcedUpdate}
+        />
         <div className="max-w-md mx-auto space-y-4">
           <LoginEkran priUspesnaNajava={handleUspesnaNajavaOdEkran} />
           <div className="bg-white rounded-xl border border-slate-200 px-4 py-3 flex items-center justify-between text-xs text-slate-600">
@@ -1209,7 +705,12 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-slate-100 text-slate-900 p-4 md:p-6">
-      {renderAdminPasswordModal()}
+      <AdminPasswordModal
+        prikazan={showAdminPassModal}
+        isSyncing={isSyncing}
+        onClose={() => setShowAdminPassModal(false)}
+        onSave={handleSaveNewAdminPassword}
+      />
       <div className="max-w-6xl mx-auto space-y-4">
         <header className="bg-white rounded-2xl shadow-sm border border-slate-200 px-5 py-4 flex flex-wrap items-center justify-between gap-3">
           <div>
