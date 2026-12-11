@@ -1,6 +1,5 @@
 import type { AppUser } from '../App';
 import type { StoreRecord } from '../types/store';
-import { ispratiIliZacuvajOffline } from '../offline/offlineSinhronizacija';
 import {
   zemiDukaniOdBaza,
   zemiKorisniciOdBaza,
@@ -24,10 +23,18 @@ export async function povleciKorisniciIDukaniOdSupabase(
     zemiDukaniOdBaza(firmaId),
   ]);
 
+  const vraboteni = Array.isArray(redoviKorisnici)
+    ? redoviKorisnici
+        .filter(
+          (r) =>
+            r.username.trim().toLowerCase() !== 'admin' &&
+            r.role.trim().toLowerCase() !== 'admin'
+        )
+        .map(redVoAppUser)
+    : null;
+
   return {
-    korisnici: Array.isArray(redoviKorisnici)
-      ? redoviKorisnici.map(redVoAppUser)
-      : null,
+    korisnici: vraboteni,
     dukani: Array.isArray(redoviDukani)
       ? redoviDukani.map(redVoStoreRecord)
       : null,
@@ -42,15 +49,23 @@ export async function zacuvajSiteDukaniVoSupabase(
   const redovi = dukani.map(
     (d) => storeRecordVoRed(d, firmaId) as unknown as Record<string, unknown>
   );
-  await ispratiIliZacuvajOffline('stores', redovi);
+
+  const goleminaPaket = 50;
+  for (let i = 0; i < redovi.length; i += goleminaPaket) {
+    const paket = redovi.slice(i, i + goleminaPaket);
+    await zacuvajVoTabela('stores', paket);
+  }
 }
 
 export async function zacuvajSiteKorisniciVoSupabase(
   korisnici: AppUser[],
   firmaId = 'ag-sembol'
 ): Promise<void> {
-  if (!korisnici.length) return;
-  const redovi = korisnici.map(
+  const cistiKorisnici = korisnici.filter(
+    (k) => k.username.trim().toLowerCase() !== 'admin'
+  );
+  if (!cistiKorisnici.length) return;
+  const redovi = cistiKorisnici.map(
     (k) => appUserVoRed(k, firmaId) as unknown as Record<string, unknown>
   );
   await zacuvajVoTabela('app_users', redovi);
