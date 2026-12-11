@@ -2,6 +2,7 @@ import {
   DEFAULT_ADMIN_PASSWORD,
   loadLocalAdminPassword,
   loadLocalUsers,
+  persistLocalAdminPassword,
 } from '../aplikacija/lokalnaMemorija';
 import { zemiOdTabela } from '../baza/supabaseBaranja';
 import { SiteUlogi } from '../vidovi-podatoci/ulogiIDozvoli';
@@ -51,7 +52,7 @@ function mapirajLokalnaUloga(role: string): SiteUlogi {
   return 'komercijalist';
 }
 
-function zemiLokalniKorisniciKakoRedovi(): RedKorisnik[] {
+function zemiLokalniKorisniciKakoRedovi(vkluciAdmin = true): RedKorisnik[] {
   const adminLozinka = loadLocalAdminPassword() || DEFAULT_ADMIN_PASSWORD;
   const adminRed: RedKorisnik = {
     id: 'local-admin',
@@ -71,7 +72,7 @@ function zemiLokalniKorisniciKakoRedovi(): RedKorisnik[] {
     name: u.name || u.username,
   }));
 
-  return [adminRed, ...lokalni];
+  return vkluciAdmin ? [adminRed, ...lokalni] : lokalni;
 }
 
 export async function izvrsiNajava(
@@ -96,12 +97,19 @@ export async function izvrsiNajava(
     };
   }
 
-  let siteKorisnici: RedKorisnik[] = zemiLokalniKorisniciKakoRedovi();
+  let siteKorisnici: RedKorisnik[] = zemiLokalniKorisniciKakoRedovi(true);
 
   try {
     const odSupabase = await zemiOdTabela<RedKorisnik>('app_users');
     if (Array.isArray(odSupabase) && odSupabase.length > 0) {
-      siteKorisnici = [...odSupabase, ...siteKorisnici];
+      const bazaAdmin = odSupabase.find(
+        (k) => k.role === 'admin' || seSovpagjaKorisnickoIme('admin', k.username)
+      );
+      if (bazaAdmin && String(bazaAdmin.password || '').trim()) {
+        persistLocalAdminPassword(String(bazaAdmin.password).trim());
+      }
+      const lokalniBezAdmin = zemiLokalniKorisniciKakoRedovi(!bazaAdmin);
+      siteKorisnici = [...odSupabase, ...lokalniBezAdmin];
     }
   } catch {
     // Продолжи со локалните корисници и admin ако базата не е достапна
