@@ -3,7 +3,6 @@ import {
   loadLocalAdminPassword,
   loadLocalUsers,
   persistLocalAdminPassword,
-  persistLocalUsers,
 } from '../aplikacija/lokalnaMemorija';
 import type { AppUser } from '../aplikacija/vidoviIRuti';
 import { zemiKorisniciOdBaza } from '../baza/korisniciIDukani';
@@ -37,12 +36,22 @@ interface RedKompanijaLozinka {
   admin_password?: string | null;
 }
 
+const USERS_STORAGE_KEY = 'ag_sembol_users_v1';
+
 export function normalizirajKorisnickoIme(vrednost: string): string {
   return vrednost.trim().toLowerCase();
 }
 
 export function normalizirajLozinka(vrednost: string): string {
   return vrednost.trim();
+}
+
+function zacuvajLokalniKorisnici(korisnici: AppUser[]): void {
+  try {
+    localStorage.setItem(USERS_STORAGE_KEY, JSON.stringify(korisnici));
+  } catch {
+    // игнорирај
+  }
 }
 
 function mapirajAppUlogaVoSesijaUloga(
@@ -114,7 +123,7 @@ export async function sinhronizirajKorisniciVoMemorija(
       const mapirani = redovi
         .filter((r) => normalizirajKorisnickoIme(r.username) !== 'admin')
         .map(redVoAppUser);
-      persistLocalUsers(mapirani);
+      zacuvajLokalniKorisnici(mapirani);
       return mapirani;
     }
   } catch {
