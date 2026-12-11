@@ -53,7 +53,6 @@ import {
 import {
   fetchFromCloud,
   imaKonfiguriranOblakLink,
-  saveToCloud,
 } from './aplikacija/oblakKlient';
 import {
   AdministracijaEkran,
@@ -163,65 +162,16 @@ export default function App() {
       void zacuvajRutiVoSupabase(nextRoutes, aktivnaFirmaId);
       void zacuvajBeleskiVoSupabase(nextCommNotes, aktivnaFirmaId);
 
+      if (overrideUpdateToken !== undefined && overrideUpdateToken.trim()) {
+        setRequiredUpdateToken(overrideUpdateToken.trim());
+        setLocalUpdateToken(overrideUpdateToken.trim());
+      }
+
       if (overrideAdminPass !== undefined && overrideAdminPass.trim()) {
         persistLocalAdminPassword(overrideAdminPass.trim());
       }
-      if (!imaKonfiguriranOblakLink()) return;
-
-      try {
-        setIsSyncing(true);
-        let mergedLogs = nextLogs;
-        let activeToken =
-          overrideUpdateToken !== undefined
-            ? overrideUpdateToken
-            : requiredUpdateToken;
-        let activeAdminPass =
-          overrideAdminPass !== undefined && overrideAdminPass.trim()
-            ? overrideAdminPass.trim()
-            : loadLocalAdminPassword();
-
-        try {
-          const latestRemote = await fetchFromCloud();
-          if (latestRemote?.activityLogs?.length) {
-            mergedLogs = mergeActivityLogs(nextLogs, latestRemote.activityLogs);
-          }
-          if (
-            overrideUpdateToken === undefined &&
-            latestRemote?.requiredUpdateToken
-          ) {
-            activeToken = latestRemote.requiredUpdateToken;
-          }
-          if (
-            overrideAdminPass === undefined &&
-            latestRemote?.adminPassword &&
-            activeAdminPass === DEFAULT_ADMIN_PASSWORD
-          ) {
-            activeAdminPass = latestRemote.adminPassword.trim();
-          }
-        } catch {
-          // продолжи со локалните податоци
-        }
-
-        await saveToCloud({
-          stores: nextStores,
-          users: nextUsers,
-          driverRoutes: nextRoutes,
-          commNotes: nextCommNotes,
-          activityLogs: mergedLogs,
-          requiredUpdateToken: activeToken,
-          adminPassword: activeAdminPass,
-          updatedAt: Date.now(),
-        });
-      } catch {
-        notify(
-          'error',
-          'Зачувано локално, но синхронизацијата кон облак-линкот не успеа.'
-        );
-      } finally {
-        setIsSyncing(false);
-      }
     },
-    [notify, requiredUpdateToken, aktivnaFirmaId]
+    [aktivnaFirmaId]
   );
 
   const pullLatestFromCloud = useCallback(
@@ -386,7 +336,7 @@ export default function App() {
   );
 
   useEffect(() => {
-    if (!imaKonfiguriranOblakLink() || activityLogs.length === 0) return;
+    if (activityLogs.length === 0) return;
     const timer = setTimeout(() => {
       void pushState(stores, users, driverRoutes, commNotes, activityLogs);
     }, 10000);
