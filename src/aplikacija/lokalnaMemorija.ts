@@ -111,5 +111,5 @@ export function mergeActivityLogs(
       byId.set(item.id, existing ? { ...existing, ...item } : item);
     }
   });
-  return Array.from(byId.values()).slice(0, 1500);
+  return Array.from(byId.values()).slice(0, 30000);
 }
