@@ -23,6 +23,8 @@ type AdminScreen = 'menu' | 'stores' | 'import' | 'users' | 'driver';
 interface StoresPanelProps {
   stores: StoreRecord[];
   users: AppUser[];
+  initialScreen?: AdminScreen;
+  hideUserManagement?: boolean;
   onImportStores: (items: NewStoreInput[]) => void;
   onUpdateStore: (updated: StoreRecord) => void;
   onDeleteStore: (storeId: string) => void;
@@ -193,6 +195,8 @@ function StoreRowCard({
 export default function StoresPanel({
   stores,
   users,
+  initialScreen = 'menu',
+  hideUserManagement = false,
   onImportStores,
   onUpdateStore,
   onDeleteStore,
@@ -202,7 +206,11 @@ export default function StoresPanel({
   onLogout,
   onNotify,
 }: StoresPanelProps) {
-  const [screen, setScreen] = useState<AdminScreen>('menu');
+  const [screen, setScreen] = useState<AdminScreen>(initialScreen);
+
+  useEffect(() => {
+    setScreen(initialScreen);
+  }, [initialScreen]);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [filterDay, setFilterDay] = useState('ALL');
@@ -379,7 +387,7 @@ export default function StoresPanel({
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-4">
           <div>
             <h2 className="text-base md:text-lg font-bold text-slate-900">
-              Главно мени — Админ
+              {hideUserManagement ? 'База клиенти' : 'Главно мени — Админ'}
             </h2>
             <p className="text-xs text-slate-500">
               Одбери секција за работа со дуќани, корисници или рута за возач
@@ -428,21 +436,23 @@ export default function StoresPanel({
             </div>
           </button>
 
-          <button
-            type="button"
-            onClick={() => setScreen('users')}
-            className="text-left p-4 rounded-2xl border border-slate-200 hover:border-indigo-400 hover:bg-indigo-50/40 transition space-y-1.5"
-          >
-            <div className="w-9 h-9 rounded-xl bg-indigo-100 text-indigo-700 flex items-center justify-center">
-              <Users className="w-5 h-5" />
-            </div>
-            <div className="font-bold text-sm text-slate-900">
-              Внесување корисници
-            </div>
-            <div className="text-xs text-slate-500">
-              Шофери, комерцијалисти, магацин, администрација и топ-менаџмент ({users.length})
-            </div>
-          </button>
+          {!hideUserManagement && (
+            <button
+              type="button"
+              onClick={() => setScreen('users')}
+              className="text-left p-4 rounded-2xl border border-slate-200 hover:border-indigo-400 hover:bg-indigo-50/40 transition space-y-1.5"
+            >
+              <div className="w-9 h-9 rounded-xl bg-indigo-100 text-indigo-700 flex items-center justify-center">
+                <Users className="w-5 h-5" />
+              </div>
+              <div className="font-bold text-sm text-slate-900">
+                Внесување корисници
+              </div>
+              <div className="text-xs text-slate-500">
+                Шофери, комерцијалисти, магацин, администрација и топ-менаџмент ({users.length})
+              </div>
+            </button>
+          )}
 
           <button
             type="button"
@@ -488,7 +498,7 @@ export default function StoresPanel({
     );
   }
 
-  if (screen === 'users') {
+  if (screen === 'users' && !hideUserManagement) {
     return (
       <div className="space-y-4">
         <div className="flex items-center justify-between">
