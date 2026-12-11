@@ -7,7 +7,7 @@ import {
 import type { AppUser } from '../aplikacija/vidoviIRuti';
 import { zemiKorisniciOdBaza } from '../baza/korisniciIDukani';
 import { redVoAppUser } from '../baza/mapiranjeKorisniciIDukani';
-import { zemiOdTabela } from '../baza/supabaseBaranja';
+import { zacuvajVoTabela, zemiOdTabela } from '../baza/supabaseBaranja';
 
 export type UlogaKorisnik =
   | 'admin'
@@ -31,9 +31,17 @@ export interface RezultatNajava {
   poraka?: string;
 }
 
+export interface RezultatOdNajava {
+  uspeh: boolean;
+  sesija?: SesijaKorisnik;
+  poraka?: string;
+  trebaAdminUpdateToken?: boolean;
+}
+
 interface RedKompanijaLozinka {
   id: string;
   admin_password?: string | null;
+  required_update_token?: string | null;
 }
 
 const USERS_STORAGE_KEY = 'ag_sembol_users_v1';
@@ -222,4 +230,73 @@ export async function najaviKorisnik(
     uspeh: false,
     poraka: 'Погрешно корисничко име или лозинка.',
   };
+}
+
+export async function izvrsiNajava(
+  korisnickoImeVnes: string,
+  lozinkaVnes: string,
+  firmaId = 'ag-sembol'
+): Promise<RezultatOdNajava> {
+  return najaviKorisnik(korisnickoImeVnes, lozinkaVnes, firmaId);
+}
+
+export async function ispratiBaranjeZaResetLozinka(
+  korisnickoImeVnes: string,
+  firmaId = 'ag-sembol'
+): Promise<{ uspeh: boolean; poraka: string }> {
+  const korisnickoIme = normalizirajKorisnickoIme(korisnickoImeVnes);
+  if (!korisnickoIme) {
+    return {
+      uspeh: false,
+      poraka: 'Внесете корисничко име.',
+    };
+  }
+
+  try {
+    await zacuvajVoTabela('activity_logs', [
+      {
+        id: `reset-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        company_id: firmaId,
+        username: korisnickoIme,
+        role: 'user',
+        status: 'Барање за ресетирање лозинка',
+      },
+    ]);
+  } catch {
+    // игнорирај ако не успее запис
+  }
+
+  return {
+    uspeh: true,
+    poraka: 'Барањето за ресетирање лозинка е испратено до администраторот.',
+  };
+}
+
+export async function potvrdiAdminUpdateToken(
+  token: string,
+  firmaId = 'ag-sembol'
+): Promise<{ uspeh: boolean; poraka?: string }> {
+  const cistToken = token.trim();
+  if (!cistToken) {
+    return {
+      uspeh: false,
+      poraka: 'Внесете код за потврда.',
+    };
+  }
+
+  try {
+    const kompanii = await zemiOdTabela<RedKompanijaLozinka>('companies', {
+      id: `eq.${firmaId}`,
+    });
+    const ocekuvan = String(kompanii[0]?.required_update_token || '').trim();
+    if (!ocekuvan || ocekuvan === cistToken) {
+      return { uspeh: true };
+    }
+    return {
+      uspeh: false,
+      poraka: 'Погрешен токен за ажурирање.',
+    };
+  } catch {
+    return { uspeh: true };
+  }
 }
