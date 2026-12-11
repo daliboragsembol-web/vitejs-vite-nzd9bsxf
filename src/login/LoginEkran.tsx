@@ -11,6 +11,11 @@ interface LoginEkranProps {
   priUspesnaNajava: (korisnik: SesijaKorisnik) => void;
 }
 
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }>;
+}
+
 const MAKS_POGRESNI_OBIDI = 10;
 const PAUZA_SEKUNDI = 60;
 
@@ -30,6 +35,11 @@ export const LoginEkran: React.FC<LoginEkranProps> = ({
   const [blokiranDo, setBlokiranDo] = useState<Record<string, number>>({});
   const [preostanatiSekundi, setPreostanatiSekundi] = useState(0);
 
+  const [installPrompt, setInstallPrompt] =
+    useState<BeforeInstallPromptEvent | null>(null);
+  const [pokaziUpatstvoEkran, setPokaziUpatstvoEkran] = useState(false);
+  const [eInstalirano, setEInstalirano] = useState(false);
+
   const normalizirajKorisnik = (ime: string) =>
     ime.trim().toLowerCase() || '__anonimen__';
 
@@ -44,7 +54,58 @@ export const LoginEkran: React.FC<LoginEkranProps> = ({
     return () => clearInterval(interval);
   }, [korisnickoIme, blokiranDo]);
 
+  useEffect(() => {
+    const eStandalone =
+      window.matchMedia('(display-mode: standalone)').matches ||
+      (window.navigator as Navigator & { standalone?: boolean })
+        .standalone === true;
+
+    if (eStandalone) {
+      setEInstalirano(true);
+    }
+
+    const handleBeforeInstallPrompt = (e: Event) => {
+      e.preventDefault();
+      setInstallPrompt(e as BeforeInstallPromptEvent);
+    };
+
+    const handleAppInstalled = () => {
+      setEInstalirano(true);
+      setInstallPrompt(null);
+      setPokaziUpatstvoEkran(false);
+    };
+
+    window.addEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
+    window.addEventListener('appinstalled', handleAppInstalled);
+
+    return () => {
+      window.removeEventListener(
+        'beforeinstallprompt',
+        handleBeforeInstallPrompt
+      );
+      window.removeEventListener('appinstalled', handleAppInstalled);
+    };
+  }, []);
+
   const eBlokiran = preostanatiSekundi > 0;
+
+  const ua = navigator.userAgent.toLowerCase();
+  const eIos = /iphone|ipad|ipod/.test(ua);
+  const eAndroid = /android/.test(ua);
+
+  const handleDodadiNaEkran = async () => {
+    if (installPrompt) {
+      await installPrompt.prompt();
+      const izbor = await installPrompt.userChoice;
+      if (izbor.outcome === 'accepted') {
+        setInstallPrompt(null);
+        setPokaziUpatstvoEkran(false);
+      }
+      return;
+    }
+
+    setPokaziUpatstvoEkran((prev) => !prev);
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -72,7 +133,10 @@ export const LoginEkran: React.FC<LoginEkranProps> = ({
       });
       setPoraka(ishod.poraka);
 
-      if (ishod.korisnik.uloga !== 'admin' || !ishod.adminUpdate?.imaNovUpdate) {
+      if (
+        ishod.korisnik.uloga !== 'admin' ||
+        !ishod.adminUpdate?.imaNovUpdate
+      ) {
         priUspesnaNajava(ishod.korisnik);
       }
       return;
@@ -174,6 +238,67 @@ export const LoginEkran: React.FC<LoginEkranProps> = ({
           Заборавив лозинка
         </button>
       </div>
+
+      {!eInstalirano && (
+        <div className="pt-1 space-y-2">
+          <button
+            type="button"
+            onClick={handleDodadiNaEkran}
+            className="w-full py-2.5 px-4 bg-slate-800 text-white rounded-lg text-sm font-medium"
+          >
+            Стави икона на екран
+          </button>
+
+          {pokaziUpatstvoEkran && (
+            <div className="p-3 bg-slate-50 border rounded-lg text-xs text-slate-700 space-y-1.5">
+              {eIos ? (
+                <>
+                  <p className="font-semibold text-slate-900">
+                    За iPhone / iPad:
+                  </p>
+                  <p>
+                    1. Кликни на копчето за споделување (Share) во прелистувачот.
+                  </p>
+                  <p>
+                    2. Избери <strong>Add to Home Screen</strong> и потврди со{' '}
+                    <strong>Add</strong>.
+                  </p>
+                </>
+              ) : eAndroid ? (
+                <>
+                  <p className="font-semibold text-slate-900">
+                    За Android телефон (вклучувајќи постари модели):
+                  </p>
+                  <p>
+                    1. Отвори ја страницата во обичен (не приватен) таб во
+                    Chrome или Brave.
+                  </p>
+                  <p>
+                    2. Кликни на менито (три точки) и одбери{' '}
+                    <strong>Add to Home screen</strong> /{' '}
+                    <strong>Install app</strong>.
+                  </p>
+                  <p>
+                    3. Ако иконата не се појави на MIUI/Xiaomi, во{' '}
+                    <strong>Settings → Apps → прелистувачот → Other permissions</strong>{' '}
+                    дозволи <strong>Home screen shortcuts</strong>.
+                  </p>
+                </>
+              ) : (
+                <>
+                  <p className="font-semibold text-slate-900">
+                    За користење на телефон или компјутер:
+                  </p>
+                  <p>
+                    Отвори го линкот во Chrome, Edge или Brave во обичен прозорец и
+                    избери инсталација / додавање на почетен екран.
+                  </p>
+                </>
+              )}
+            </div>
+          )}
+        </div>
+      )}
 
       {pokaziReset && (
         <div className="p-3 bg-gray-50 border rounded-lg space-y-2 text-sm">
