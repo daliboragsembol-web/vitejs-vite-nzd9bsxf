@@ -35,6 +35,10 @@ interface StoresPanelProps {
   onNotify: (type: 'success' | 'error', text: string) => void;
 }
 
+function bezbedenStr(vrednost: unknown): string {
+  return typeof vrednost === 'string' ? vrednost : vrednost == null ? '' : String(vrednost);
+}
+
 function getRoleLabel(role: UserRole): string {
   if (role === 'driver') return 'Шофер';
   if (role === 'warehouse') return 'Магацин';
@@ -44,7 +48,7 @@ function getRoleLabel(role: UserRole): string {
 }
 
 function buildMapsHref(location: string): string {
-  const trimmed = location.trim();
+  const trimmed = bezbedenStr(location).trim();
   if (!trimmed) return '#';
   if (/^https?:\/\//i.test(trimmed)) return trimmed;
   return (
@@ -54,7 +58,7 @@ function buildMapsHref(location: string): string {
 }
 
 function cleanPhoneHref(phone: string): string {
-  const cleaned = phone.replace(/[^\d+]/g, '');
+  const cleaned = bezbedenStr(phone).replace(/[^\d+]/g, '');
   return cleaned ? 'tel:' + cleaned : '#';
 }
 
@@ -73,53 +77,62 @@ function StoreRowCard({
     setDraft(store);
   }, [store]);
 
+  const draftName = bezbedenStr(draft.name);
+  const draftCode = bezbedenStr(draft.code);
+  const draftDay = bezbedenStr(draft.day);
+  const draftRoute = bezbedenStr(draft.route);
+  const draftCommercialist = bezbedenStr(draft.commercialist);
+  const draftPhone = bezbedenStr(draft.phone);
+  const draftLocation = bezbedenStr(draft.location);
+  const draftAdminNote = bezbedenStr(draft.adminNote);
+
   return (
     <div className="border border-slate-200 rounded-xl p-4 bg-slate-50/70 space-y-3">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="space-y-1">
           <div className="flex flex-wrap items-center gap-2 text-sm">
             <span className="font-bold text-slate-900">
-              {draft.name || 'Без име'}
+              {draftName || 'Без име'}
             </span>
             <span className="text-xs font-semibold text-slate-600">
-              (Шифра: {draft.code || '—'})
+              (Шифра: {draftCode || '—'})
             </span>
-            {draft.day && (
+            {draftDay && (
               <span className="px-2 py-0.5 rounded-md bg-slate-200 text-slate-800 text-xs font-semibold">
-                {draft.day}
+                {draftDay}
               </span>
             )}
-            {draft.route && (
+            {draftRoute && (
               <span className="px-2 py-0.5 rounded-md bg-indigo-100 text-indigo-800 text-xs font-semibold">
-                Рута: {draft.route}
+                Рута: {draftRoute}
               </span>
             )}
-            {draft.commercialist && (
+            {draftCommercialist && (
               <span className="px-2 py-0.5 rounded-md bg-blue-100 text-blue-800 text-xs font-semibold">
-                Комерц.: {draft.commercialist}
+                Комерц.: {draftCommercialist}
               </span>
             )}
           </div>
 
           <div className="text-xs text-slate-600 flex flex-wrap items-center gap-3">
-            {draft.phone && (
+            {draftPhone && (
               <a
-                href={cleanPhoneHref(draft.phone)}
+                href={cleanPhoneHref(draftPhone)}
                 className="inline-flex items-center gap-1 text-emerald-700 font-semibold hover:underline"
               >
                 <Phone className="w-3.5 h-3.5" />
-                {draft.phone}
+                {draftPhone}
               </a>
             )}
-            {draft.location && (
+            {draftLocation && (
               <a
-                href={buildMapsHref(draft.location)}
+                href={buildMapsHref(draftLocation)}
                 target="_blank"
                 rel="noreferrer"
                 className="inline-flex items-center gap-1 text-blue-700 font-semibold hover:underline"
               >
                 <Navigation className="w-3.5 h-3.5" />
-                {draft.location}
+                {draftLocation}
               </a>
             )}
           </div>
@@ -148,28 +161,28 @@ function StoreRowCard({
       <div className="grid grid-cols-1 md:grid-cols-4 gap-2 pt-1">
         <input
           type="text"
-          value={draft.name || ''}
+          value={draftName}
           onChange={(e) => setDraft({ ...draft, name: e.target.value })}
           placeholder="Име на дуќан"
           className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs bg-white"
         />
         <input
           type="text"
-          value={draft.phone}
+          value={draftPhone}
           onChange={(e) => setDraft({ ...draft, phone: e.target.value })}
           placeholder="Телефон"
           className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs bg-white"
         />
         <input
           type="text"
-          value={draft.location || ''}
+          value={draftLocation}
           onChange={(e) => setDraft({ ...draft, location: e.target.value })}
           placeholder="Локација / Мапа линк"
           className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs bg-white"
         />
         <input
           type="text"
-          value={draft.day}
+          value={draftDay}
           onChange={(e) => setDraft({ ...draft, day: e.target.value })}
           placeholder="Ден"
           className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs bg-white"
@@ -182,7 +195,7 @@ function StoreRowCard({
         </label>
         <input
           type="text"
-          value={draft.adminNote}
+          value={draftAdminNote}
           onChange={(e) => setDraft({ ...draft, adminNote: e.target.value })}
           placeholder="Додади или измени забелешка за дуќанот / возачот..."
           className="w-full rounded-lg border border-amber-300 px-3 py-1.5 text-xs bg-white text-slate-900"
@@ -229,20 +242,33 @@ export default function StoresPanel({
   const [onlyWithNotes, setOnlyWithNotes] = useState(false);
 
   const uniqueDays = useMemo(
-    () => Array.from(new Set(stores.map((s) => s.day.trim()).filter(Boolean))),
+    () =>
+      Array.from(
+        new Set(
+          stores.map((s) => bezbedenStr(s.day).trim()).filter(Boolean)
+        )
+      ),
     [stores]
   );
 
   const uniqueRoutes = useMemo(
     () =>
-      Array.from(new Set(stores.map((s) => s.route.trim()).filter(Boolean))),
+      Array.from(
+        new Set(
+          stores.map((s) => bezbedenStr(s.route).trim()).filter(Boolean)
+        )
+      ),
     [stores]
   );
 
   const uniqueComms = useMemo(
     () =>
       Array.from(
-        new Set(stores.map((s) => s.commercialist.trim()).filter(Boolean))
+        new Set(
+          stores
+            .map((s) => bezbedenStr(s.commercialist).trim())
+            .filter(Boolean)
+        )
       ),
     [stores]
   );
@@ -250,27 +276,31 @@ export default function StoresPanel({
   const filteredStores = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return stores.filter((s) => {
-      if (filterDay !== 'ALL' && s.day !== filterDay) return false;
-      if (filterRoute !== 'ALL' && s.route !== filterRoute) return false;
-      if (filterComm !== 'ALL' && s.commercialist !== filterComm) return false;
+      const sDay = bezbedenStr(s.day);
+      const sRoute = bezbedenStr(s.route);
+      const sComm = bezbedenStr(s.commercialist);
+      if (filterDay !== 'ALL' && sDay !== filterDay) return false;
+      if (filterRoute !== 'ALL' && sRoute !== filterRoute) return false;
+      if (filterComm !== 'ALL' && sComm !== filterComm) return false;
       if (!q) return true;
       return (
-        (s.name || '').toLowerCase().includes(q) ||
-        s.code.toLowerCase().includes(q) ||
-        s.commercialist.toLowerCase().includes(q) ||
-        s.day.toLowerCase().includes(q) ||
-        s.route.toLowerCase().includes(q) ||
-        s.location.toLowerCase().includes(q) ||
-        s.adminNote.toLowerCase().includes(q)
+        bezbedenStr(s.name).toLowerCase().includes(q) ||
+        bezbedenStr(s.code).toLowerCase().includes(q) ||
+        sComm.toLowerCase().includes(q) ||
+        sDay.toLowerCase().includes(q) ||
+        sRoute.toLowerCase().includes(q) ||
+        bezbedenStr(s.location).toLowerCase().includes(q) ||
+        bezbedenStr(s.adminNote).toLowerCase().includes(q)
       );
     });
   }, [stores, searchQuery, filterDay, filterRoute, filterComm]);
 
   const driverRouteStores = useMemo(() => {
     return stores.filter((s) => {
-      if (driverRoute !== 'ALL' && s.route !== driverRoute) return false;
-      if (driverDay !== 'ALL' && s.day !== driverDay) return false;
-      if (onlyWithNotes && !s.adminNote.trim()) return false;
+      if (driverRoute !== 'ALL' && bezbedenStr(s.route) !== driverRoute)
+        return false;
+      if (driverDay !== 'ALL' && bezbedenStr(s.day) !== driverDay) return false;
+      if (onlyWithNotes && !bezbedenStr(s.adminNote).trim()) return false;
       return true;
     });
   }, [stores, driverRoute, driverDay, onlyWithNotes]);
@@ -279,7 +309,7 @@ export default function StoresPanel({
     onUpdateStore(updated);
     onNotify(
       'success',
-      `Зачувани измени за ${updated.name || updated.code || 'дуќанот'}.`
+      `Зачувани измени за ${bezbedenStr(updated.name) || bezbedenStr(updated.code) || 'дуќанот'}.`
     );
   };
 
@@ -288,7 +318,7 @@ export default function StoresPanel({
       onNotify('error', 'Одбери рута за бришење.');
       return;
     }
-    const targets = stores.filter((s) => s.route === bulkRoute);
+    const targets = stores.filter((s) => bezbedenStr(s.route) === bulkRoute);
     if (!targets.length) {
       onNotify('error', 'Нема дуќани за избраната рута.');
       return;
@@ -310,7 +340,7 @@ export default function StoresPanel({
       onNotify('error', 'Одбери ден за бришење.');
       return;
     }
-    const targets = stores.filter((s) => s.day === bulkDay);
+    const targets = stores.filter((s) => bezbedenStr(s.day) === bulkDay);
     if (!targets.length) {
       onNotify('error', 'Нема дуќани за избраниот ден.');
       return;
@@ -608,276 +638,4 @@ export default function StoresPanel({
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h3 className="text-base font-bold text-slate-900">
-                Составување рута за возач ({driverRouteStores.length} дуќани)
-              </h3>
-              <p className="text-xs text-slate-500">
-                Забелешките се истакнати за возачот да ги прочита пред истовар
-              </p>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              <select
-                value={driverRoute}
-                onChange={(e) => setDriverRoute(e.target.value)}
-                className="rounded-xl border border-slate-300 px-3 py-1.5 text-sm bg-slate-50"
-              >
-                <option value="ALL">Сите рути</option>
-                {uniqueRoutes.map((r) => (
-                  <option key={r} value={r}>
-                    {r}
-                  </option>
-                ))}
-              </select>
-
-              <select
-                value={driverDay}
-                onChange={(e) => setDriverDay(e.target.value)}
-                className="rounded-xl border border-slate-300 px-3 py-1.5 text-sm bg-slate-50"
-              >
-                <option value="ALL">Сите денови</option>
-                {uniqueDays.map((d) => (
-                  <option key={d} value={d}>
-                    {d}
-                  </option>
-                ))}
-              </select>
-
-              <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 bg-amber-50 border border-amber-200 px-3 py-1.5 rounded-xl cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={onlyWithNotes}
-                  onChange={(e) => setOnlyWithNotes(e.target.checked)}
-                />
-                Само со забелешка
-              </label>
-            </div>
-          </div>
-
-          {driverRouteStores.length === 0 ? (
-            <p className="text-sm text-slate-500 py-6 text-center">
-              Нема дуќани за избраната рута/филтер.
-            </p>
-          ) : (
-            <div className="space-y-2.5">
-              {driverRouteStores.map((s, index) => (
-                <div
-                  key={s.id}
-                  className={`rounded-xl border p-3.5 space-y-2 ${
-                    s.adminNote.trim()
-                      ? 'border-amber-300 bg-amber-50/80'
-                      : 'border-slate-200 bg-slate-50/70'
-                  }`}
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex flex-wrap items-center gap-2 text-sm">
-                      <span className="w-6 h-6 rounded-full bg-slate-900 text-white text-xs font-bold inline-flex items-center justify-center">
-                        {index + 1}
-                      </span>
-                      <span className="font-bold text-slate-900">
-                        {s.name || 'Без име'}
-                      </span>
-                      <span className="text-xs font-semibold text-slate-600">
-                        (Шифра: {s.code || '—'})
-                      </span>
-                      {s.route && (
-                        <span className="px-2 py-0.5 rounded-md bg-indigo-100 text-indigo-800 text-xs font-semibold">
-                          {s.route}
-                        </span>
-                      )}
-                      {s.day && (
-                        <span className="px-2 py-0.5 rounded-md bg-slate-200 text-slate-800 text-xs font-semibold">
-                          {s.day}
-                        </span>
-                      )}
-                    </div>
-
-                    <div className="flex items-center gap-3 text-xs">
-                      {s.phone && (
-                        <a
-                          href={cleanPhoneHref(s.phone)}
-                          className="inline-flex items-center gap-1 text-emerald-700 font-semibold hover:underline"
-                        >
-                          <Phone className="w-3.5 h-3.5" />
-                          {s.phone}
-                        </a>
-                      )}
-                      {s.location && (
-                        <a
-                          href={buildMapsHref(s.location)}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold inline-flex items-center gap-1"
-                        >
-                          <Navigation className="w-3.5 h-3.5" />
-                          Навигација
-                        </a>
-                      )}
-                    </div>
-                  </div>
-
-                  {s.adminNote.trim() ? (
-                    <div className="rounded-lg bg-amber-100/90 border border-amber-300 px-3 py-2 text-xs text-amber-950 flex items-start gap-2">
-                      <AlertTriangle className="w-4 h-4 text-amber-800 shrink-0 mt-0.5" />
-                      <div>
-                        <strong>Забелешка за возач:</strong> {s.adminNote}
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="text-xs text-slate-400">
-                      Нема внесена забелешка за овој дуќан.
-                    </div>
-                  )}
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      </div>
-    );
-  }
-
-  return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        {renderBackButton()}
-        <button
-          type="button"
-          onClick={() => setScreen('import')}
-          className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold"
-        >
-          + Внеси дуќани (Excel / CSV)
-        </button>
-      </div>
-
-      <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 space-y-4">
-        <div className="bg-rose-50/70 border border-rose-200 rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-2">
-            <select
-              value={bulkRoute}
-              onChange={(e) => setBulkRoute(e.target.value)}
-              className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs bg-white"
-            >
-              <option value="">Избери рута за бришење...</option>
-              {uniqueRoutes.map((r) => (
-                <option key={r} value={r}>
-                  {r}
-                </option>
-              ))}
-            </select>
-            <button
-              type="button"
-              onClick={handleDeleteByRoute}
-              className="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold"
-            >
-              Избриши по рута
-            </button>
-
-            <select
-              value={bulkDay}
-              onChange={(e) => setBulkDay(e.target.value)}
-              className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs bg-white"
-            >
-              <option value="">Избери ден за бришење...</option>
-              {uniqueDays.map((d) => (
-                <option key={d} value={d}>
-                  {d}
-                </option>
-              ))}
-            </select>
-            <button
-              type="button"
-              onClick={handleDeleteByDay}
-              className="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold"
-            >
-              Избриши по ден
-            </button>
-          </div>
-
-          <button
-            type="button"
-            onClick={handleDeleteAll}
-            className="px-3 py-1.5 rounded-lg bg-rose-900 hover:bg-rose-950 text-white text-xs font-bold flex items-center gap-1"
-          >
-            <Trash2 className="w-3.5 h-3.5" />
-            Избриши ги сите
-          </button>
-        </div>
-
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <h3 className="text-base font-bold">
-            База на дуќани ({filteredStores.length})
-          </h3>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="relative">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Барај име, шифра, рута, белешка..."
-                className="rounded-xl border border-slate-300 pl-9 pr-3 py-1.5 text-sm bg-slate-50"
-              />
-            </div>
-
-            <select
-              value={filterRoute}
-              onChange={(e) => setFilterRoute(e.target.value)}
-              className="rounded-xl border border-slate-300 px-3 py-1.5 text-sm bg-slate-50"
-            >
-              <option value="ALL">Сите рути</option>
-              {uniqueRoutes.map((r) => (
-                <option key={r} value={r}>
-                  {r}
-                </option>
-              ))}
-            </select>
-
-            <select
-              value={filterDay}
-              onChange={(e) => setFilterDay(e.target.value)}
-              className="rounded-xl border border-slate-300 px-3 py-1.5 text-sm bg-slate-50"
-            >
-              <option value="ALL">Сите денови</option>
-              {uniqueDays.map((d) => (
-                <option key={d} value={d}>
-                  {d}
-                </option>
-              ))}
-            </select>
-
-            <select
-              value={filterComm}
-              onChange={(e) => setFilterComm(e.target.value)}
-              className="rounded-xl border border-slate-300 px-3 py-1.5 text-sm bg-slate-50"
-            >
-              <option value="ALL">Сите комерцијалисти</option>
-              {uniqueComms.map((c) => (
-                <option key={c} value={c}>
-                  {c}
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
-
-        {filteredStores.length === 0 ? (
-          <p className="text-sm text-slate-500 py-6 text-center">
-            Нема внесени дуќани за избраниот филтер.
-          </p>
-        ) : (
-          <div className="space-y-3">
-            {filteredStores.map((store) => (
-              <StoreRowCard
-                key={store.id}
-                store={store}
-                onSave={handleSaveStore}
-                onDelete={onDeleteStore}
-              />
-            ))}
-          </div>
-        )}
-      </div>
-    </div>
-  );
-}
+                Составување рута за возач ({
