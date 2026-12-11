@@ -11,6 +11,7 @@ import {
   redVoStoreRecord,
   storeRecordVoRed,
 } from './mapiranjeKorisniciIDukani';
+import { zacuvajVoTabela } from './supabaseBaranja';
 
 export async function povleciKorisniciIDukaniOdSupabase(
   firmaId = 'ag-sembol'
@@ -18,26 +19,19 @@ export async function povleciKorisniciIDukaniOdSupabase(
   korisnici: AppUser[] | null;
   dukani: StoreRecord[] | null;
 }> {
-  try {
-    const [redoviKorisnici, redoviDukani] = await Promise.all([
-      zemiKorisniciOdBaza(firmaId),
-      zemiDukaniOdBaza(firmaId),
-    ]);
+  const [redoviKorisnici, redoviDukani] = await Promise.all([
+    zemiKorisniciOdBaza(firmaId),
+    zemiDukaniOdBaza(firmaId),
+  ]);
 
-    return {
-      korisnici: Array.isArray(redoviKorisnici)
-        ? redoviKorisnici.map(redVoAppUser)
-        : null,
-      dukani: Array.isArray(redoviDukani)
-        ? redoviDukani.map(redVoStoreRecord)
-        : null,
-    };
-  } catch {
-    return {
-      korisnici: null,
-      dukani: null,
-    };
-  }
+  return {
+    korisnici: Array.isArray(redoviKorisnici)
+      ? redoviKorisnici.map(redVoAppUser)
+      : null,
+    dukani: Array.isArray(redoviDukani)
+      ? redoviDukani.map(redVoStoreRecord)
+      : null,
+  };
 }
 
 export async function zacuvajSiteDukaniVoSupabase(
@@ -59,7 +53,7 @@ export async function zacuvajSiteKorisniciVoSupabase(
   const redovi = korisnici.map(
     (k) => appUserVoRed(k, firmaId) as unknown as Record<string, unknown>
   );
-  await ispratiIliZacuvajOffline('app_users', redovi);
+  await zacuvajVoTabela('app_users', redovi);
 }
 
 export async function zacuvajAdminLozinkaVoSupabase(
@@ -68,7 +62,7 @@ export async function zacuvajAdminLozinkaVoSupabase(
 ): Promise<void> {
   const cista = novaLozinka.trim();
   if (!cista) return;
-  await ispratiIliZacuvajOffline('app_users', [
+  await zacuvajVoTabela('app_users', [
     {
       id: `admin-${firmaId}`,
       company_id: firmaId,
