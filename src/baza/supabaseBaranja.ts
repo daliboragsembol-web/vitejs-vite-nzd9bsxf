@@ -19,7 +19,10 @@ export async function zemiOdTabela<T>(
   });
 
   if (!odgovor.ok) {
-    throw new Error(`Грешка при читање од ${tabela}: ${odgovor.status}`);
+    const detali = await odgovor.text().catch(() => '');
+    throw new Error(
+      `Грешка при читање од ${tabela} (${odgovor.status}): ${detali}`
+    );
   }
 
   const podatoci = await odgovor.json();
@@ -48,7 +51,10 @@ export async function zacuvajVoTabela<T>(
   });
 
   if (!odgovor.ok) {
-    throw new Error(`Грешка при зачувување во ${tabela}: ${odgovor.status}`);
+    const detali = await odgovor.text().catch(() => '');
+    throw new Error(
+      `Грешка при зачувување во ${tabela} (${odgovor.status}): ${detali}`
+    );
   }
 
   const zacuvano = await odgovor.json();
@@ -69,6 +75,9 @@ export async function izbrisiOdTabela(
   });
 
   if (!odgovor.ok) {
-    throw new Error(`Грешка при бришење од ${tabela}: ${odgovor.status}`);
+    const detali = await odgovor.text().catch(() => '');
+    throw new Error(
+      `Грешка при бришење од ${tabela} (${odgovor.status}): ${detali}`
+    );
   }
 }
