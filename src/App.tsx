@@ -105,7 +105,7 @@ export default function App() {
 
   useEffect(() => {
     if (!toast) return;
-    const timer = setTimeout(() => setToast(null), 3000);
+    const timer = setTimeout(() => setToast(null), 8000);
     return () => clearTimeout(timer);
   }, [toast]);
 
@@ -158,25 +158,30 @@ export default function App() {
         nextCommNotes,
         nextLogs
       );
-      void zacuvajSiteDukaniVoSupabase(nextStores, aktivnaFirmaId);
-      void zacuvajSiteKorisniciVoSupabase(nextUsers, aktivnaFirmaId);
-      void zacuvajRutiVoSupabase(nextRoutes, aktivnaFirmaId);
-      void zacuvajBeleskiVoSupabase(nextCommNotes, aktivnaFirmaId);
+      try {
+        await zacuvajSiteDukaniVoSupabase(nextStores, aktivnaFirmaId);
+        await zacuvajSiteKorisniciVoSupabase(nextUsers, aktivnaFirmaId);
+        await zacuvajRutiVoSupabase(nextRoutes, aktivnaFirmaId);
+        await zacuvajBeleskiVoSupabase(nextCommNotes, aktivnaFirmaId);
 
-      if (overrideUpdateToken !== undefined && overrideUpdateToken.trim()) {
-        setRequiredUpdateToken(overrideUpdateToken.trim());
-        setLocalUpdateToken(overrideUpdateToken.trim());
-      }
+        if (overrideUpdateToken !== undefined && overrideUpdateToken.trim()) {
+          setRequiredUpdateToken(overrideUpdateToken.trim());
+          setLocalUpdateToken(overrideUpdateToken.trim());
+        }
 
-      if (overrideAdminPass !== undefined && overrideAdminPass.trim()) {
-        persistLocalAdminPassword(overrideAdminPass.trim());
-        void zacuvajAdminLozinkaVoSupabase(
-          overrideAdminPass.trim(),
-          aktivnaFirmaId
-        );
+        if (overrideAdminPass !== undefined && overrideAdminPass.trim()) {
+          persistLocalAdminPassword(overrideAdminPass.trim());
+          await zacuvajAdminLozinkaVoSupabase(
+            overrideAdminPass.trim(),
+            aktivnaFirmaId
+          );
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        notify('error', `Грешка при запис во Supabase: ${msg}`);
       }
     },
-    [aktivnaFirmaId]
+    [aktivnaFirmaId, notify]
   );
 
   const pullLatestFromCloud = useCallback(
@@ -208,7 +213,10 @@ export default function App() {
           );
 
           if (showMessage) {
-            notify('success', 'Повлечени се податоци од Supabase.');
+            notify(
+              'success',
+              `Повлечени се ${odSupabase.korisnici?.length ?? 0} корисници и ${odSupabase.dukani?.length ?? 0} дуќани од Supabase.`
+            );
           }
           return null;
         }
@@ -253,9 +261,10 @@ export default function App() {
           notify('success', `Повлечени се ${krajniStores.length} дуќани.`);
         }
         return remote;
-      } catch {
+      } catch (err) {
         if (showMessage) {
-          notify('error', 'Не може да се повлечат податоци од базата.');
+          const msg = err instanceof Error ? err.message : String(err);
+          notify('error', `Грешка од база: ${msg}`);
         }
         return null;
       } finally {
@@ -322,7 +331,6 @@ export default function App() {
       requiredUpdateToken,
       cleanNew
     );
-    notify('success', 'Админ лозинката е успешно променета.');
     return true;
   };
 
