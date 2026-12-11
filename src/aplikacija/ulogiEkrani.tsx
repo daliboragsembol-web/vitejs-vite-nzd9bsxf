@@ -2,10 +2,18 @@ import React, { useState } from 'react';
 import AdminRouteReports, {
   type RouteActivityLogEntry,
 } from '../components/AdminRouteReports';
-import type { StoreRecord } from '../types/store';
+import StoresPanel from '../components/StoresPanel';
+import CommercialistWorkspace from '../components/CommercialistWorkspace';
+import DriverWorkspace from '../components/DriverWorkspace';
+import type { NewStoreInput, StoreRecord } from '../types/store';
 import { SUPERVIZOR_GLAVNO_MENI } from '../supervizor/supervizorGlavnoMeni';
-import { ADMINISTRACIJA_GLAVNO_MENI } from '../administracija/administracijaGlavnoMeni';
-import type { AppUser } from './vidoviIRuti';
+import type {
+  AppUser,
+  CommercialistDeliveryNote,
+  DriverRoutePlan,
+} from './vidoviIRuti';
+
+type AdminSekcija = 'menu' | 'klienti' | 'ruta_komercijalist' | 'ruta_sofer';
 
 export const ForcedUpdateModal: React.FC<{
   prikazan: boolean;
@@ -167,44 +175,202 @@ export const SupervizorEkran: React.FC<{
   </div>
 );
 
-export const AdministracijaEkran: React.FC<{
+interface AdministracijaEkranProps {
   user: AppUser;
+  stores: StoreRecord[];
+  users: AppUser[];
+  driverRoutes: DriverRoutePlan[];
+  commNotes: CommercialistDeliveryNote[];
+  isSyncing: boolean;
+  onImportStores: (items: NewStoreInput[]) => void;
+  onUpdateStore: (updated: StoreRecord) => void;
+  onDeleteStore: (storeId: string) => void;
+  onDeleteManyStores: (storeIds: string[]) => void;
+  onAddUser: (user: Omit<AppUser, 'id'>) => void;
+  onDeleteUser: (userId: string) => void;
+  onSaveCommNote: (
+    storeId: string,
+    commercialistUsername: string,
+    noteText: string
+  ) => void;
+  onSaveDriverRoute: (plan: DriverRoutePlan) => void;
+  onRecordActivity?: (entry: any) => void;
+  onRefresh: () => void;
   onLogout: () => void;
-}> = ({ user, onLogout }) => (
-  <div className="max-w-5xl mx-auto space-y-4">
+  onNotify: (type: 'success' | 'error', text: string) => void;
+}
+
+export const AdministracijaEkran: React.FC<AdministracijaEkranProps> = ({
+  user,
+  stores,
+  users,
+  driverRoutes,
+  commNotes,
+  isSyncing,
+  onImportStores,
+  onUpdateStore,
+  onDeleteStore,
+  onDeleteManyStores,
+  onAddUser,
+  onDeleteUser,
+  onSaveCommNote,
+  onSaveDriverRoute,
+  onRecordActivity,
+  onRefresh,
+  onLogout,
+  onNotify,
+}) => {
+  const [sekcija, setSekcija] = useState<AdminSekcija>('menu');
+
+  const header = (naslov: string, pokaziNazad: boolean) => (
     <header className="bg-white rounded-2xl shadow-sm border border-slate-200 px-5 py-4 flex flex-wrap items-center justify-between gap-3">
       <div>
         <h1 className="text-lg md:text-xl font-bold text-slate-900">
-          Аг Сембол — Администрација
+          {naslov}
         </h1>
         <p className="text-xs text-slate-500">
           Корисник: {user.name || user.username}
         </p>
       </div>
-      <button
-        type="button"
-        onClick={onLogout}
-        className="px-3.5 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold"
-      >
-        Одјави се
-      </button>
-    </header>
-    <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 space-y-3">
-      <h2 className="text-sm font-extrabold text-slate-800">
-        Достапни опции за администрација
-      </h2>
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        {ADMINISTRACIJA_GLAVNO_MENI.filter(
-          (stavka) => stavka.id !== 'odjava'
-        ).map((stavka) => (
-          <div
-            key={stavka.id}
-            className="p-4 rounded-xl border border-slate-200 bg-slate-50 text-sm font-semibold text-slate-700"
+      <div className="flex items-center gap-2">
+        {pokaziNazad && (
+          <button
+            type="button"
+            onClick={() => setSekcija('menu')}
+            className="px-3.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold"
           >
-            {stavka.naslov}
-          </div>
-        ))}
+            Назад во мени
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={onLogout}
+          className="px-3.5 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold"
+        >
+          Одјави се
+        </button>
+      </div>
+    </header>
+  );
+
+  if (sekcija === 'klienti') {
+    return (
+      <div className="max-w-6xl mx-auto space-y-4">
+        {header('Аг Сембол — Администрација • 1. База клиенти', true)}
+        <StoresPanel
+          stores={stores}
+          users={users}
+          initialScreen="stores"
+          hideUserManagement={true}
+          onImportStores={onImportStores}
+          onUpdateStore={onUpdateStore}
+          onDeleteStore={onDeleteStore}
+          onDeleteManyStores={onDeleteManyStores}
+          onAddUser={onAddUser}
+          onDeleteUser={onDeleteUser}
+          onLogout={onLogout}
+          onNotify={onNotify}
+        />
+      </div>
+    );
+  }
+
+  if (sekcija === 'ruta_komercijalist') {
+    return (
+      <div className="max-w-6xl mx-auto space-y-4">
+        {header(
+          'Аг Сембол — Администрација • 2. Креирај рута за комерцијалист',
+          true
+        )}
+        <CommercialistWorkspace
+          user={user}
+          stores={stores}
+          commNotes={commNotes}
+          isSyncing={isSyncing}
+          initialScreen="create_select"
+          onSaveCommNote={onSaveCommNote}
+          onUpdateStore={onUpdateStore}
+          onRecordActivity={onRecordActivity}
+          onRefresh={onRefresh}
+          onLogout={onLogout}
+          onNotify={onNotify}
+        />
+      </div>
+    );
+  }
+
+  if (sekcija === 'ruta_sofer') {
+    return (
+      <div className="max-w-6xl mx-auto space-y-4">
+        {header(
+          'Аг Сембол — Администрација • 3. Креирај рута за шофер',
+          true
+        )}
+        <DriverWorkspace
+          user={user}
+          stores={stores}
+          driverRoutes={driverRoutes}
+          commNotes={commNotes}
+          isSyncing={isSyncing}
+          initialScreen="create"
+          onSaveRoute={onSaveDriverRoute}
+          onRecordActivity={onRecordActivity}
+          onRefresh={onRefresh}
+          onLogout={onLogout}
+          onNotify={onNotify}
+        />
+      </div>
+    );
+  }
+
+  return (
+    <div className="max-w-5xl mx-auto space-y-4">
+      {header('Аг Сембол — Администрација', false)}
+      <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 space-y-3">
+        <h2 className="text-sm font-extrabold text-slate-800">
+          Главно мени — Администрација
+        </h2>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <button
+            type="button"
+            onClick={() => setSekcija('klienti')}
+            className="text-left p-4 rounded-xl border border-slate-200 hover:border-blue-400 hover:bg-blue-50/40 bg-slate-50 transition space-y-1"
+          >
+            <div className="text-sm font-extrabold text-slate-900">
+              1. База клиенти
+            </div>
+            <div className="text-xs text-slate-500">
+              Креирање, изменување, додавање и бришење дуќани
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setSekcija('ruta_komercijalist')}
+            className="text-left p-4 rounded-xl border border-slate-200 hover:border-emerald-400 hover:bg-emerald-50/40 bg-slate-50 transition space-y-1"
+          >
+            <div className="text-sm font-extrabold text-slate-900">
+              2. Креирај рута за комерцијалист
+            </div>
+            <div className="text-xs text-slate-500">
+              Трајна промена на рута за комерцијалист
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setSekcija('ruta_sofer')}
+            className="text-left p-4 rounded-xl border border-slate-200 hover:border-indigo-400 hover:bg-indigo-50/40 bg-slate-50 transition space-y-1"
+          >
+            <div className="text-sm font-extrabold text-slate-900">
+              3. Креирај рута за шофер
+            </div>
+            <div className="text-xs text-slate-500">
+              Креирање рута само за тековниот ден
+            </div>
+          </button>
+        </div>
       </div>
     </div>
-  </div>
-);
+  );
+};
