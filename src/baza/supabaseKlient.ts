@@ -7,7 +7,6 @@ export type SupabaseFilter = Record<string, string>;
 export function kreirajSupabaseZaglavja(): Record<string, string> {
   return {
     apikey: SUPABASE_PUBLISHABLE_KEY,
-    Authorization: `Bearer ${SUPABASE_PUBLISHABLE_KEY}`,
     'Content-Type': 'application/json',
     Prefer: 'return=representation',
   };
