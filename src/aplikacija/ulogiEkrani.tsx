@@ -133,7 +133,7 @@ export const SupervizorEkran: React.FC<{
     <header className="bg-white rounded-2xl shadow-sm border border-slate-200 px-5 py-4 flex flex-wrap items-center justify-between gap-3">
       <div>
         <h1 className="text-lg md:text-xl font-bold text-slate-900">
-          Аг Сембол — Супервизор (Само извештаи)
+          Аг Сембол — Топ-менаџмент (Само извештаи)
         </h1>
         <p className="text-xs text-slate-500">
           Корисник: {user.name || user.username}
