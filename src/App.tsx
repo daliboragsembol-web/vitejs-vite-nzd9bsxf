@@ -19,6 +19,10 @@ import {
   zacuvajSiteKorisniciVoSupabase,
 } from './baza/sinhronizacijaKorisniciIDukani';
 import {
+  zacuvajBeleskiVoSupabase,
+  zacuvajRutiVoSupabase,
+} from './baza/rutiIBeleski';
+import {
   extractLatLngFromStore,
   getRoleLabel,
   getTodayDateKey,
@@ -156,6 +160,8 @@ export default function App() {
       );
       void zacuvajSiteDukaniVoSupabase(nextStores, aktivnaFirmaId);
       void zacuvajSiteKorisniciVoSupabase(nextUsers, aktivnaFirmaId);
+      void zacuvajRutiVoSupabase(nextRoutes, aktivnaFirmaId);
+      void zacuvajBeleskiVoSupabase(nextCommNotes, aktivnaFirmaId);
 
       if (overrideAdminPass !== undefined && overrideAdminPass.trim()) {
         persistLocalAdminPassword(overrideAdminPass.trim());
