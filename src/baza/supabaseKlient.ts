@@ -1,12 +1,13 @@
 export const SUPABASE_URL = 'https://loqpxuflisnkfmvvsyus.supabase.co';
-export const SUPABASE_PUBLISHABLE_KEY =
-  'sb_publishable_r4tC8cU6lFththNcWwNO8w_eejMa54i';
+export const SUPABASE_ANON_KEY =
+  'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImxvcXB4dWZsaXNua2ZtdnZzeXVzIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY5ODYyMzQsImV4cCI6MjExMjU2MjIzNH0.pMgmo0r2tZyGmuLmqZzCNE5EUcWX8CZEb3StCOOM32g';
 
 export type SupabaseFilter = Record<string, string>;
 
 export function kreirajSupabaseZaglavja(): Record<string, string> {
   return {
-    apikey: SUPABASE_PUBLISHABLE_KEY,
+    apikey: SUPABASE_ANON_KEY,
+    Authorization: `Bearer ${SUPABASE_ANON_KEY}`,
     'Content-Type': 'application/json',
     Prefer: 'return=representation',
   };
