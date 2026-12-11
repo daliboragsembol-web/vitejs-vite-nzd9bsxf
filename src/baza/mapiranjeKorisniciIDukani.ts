@@ -48,6 +48,14 @@ export function redVoStoreRecord(red: RedStoreBaza): StoreRecord {
     address: red.address ?? (dopolnitelno as Partial<StoreRecord>).address,
     city: red.city ?? (dopolnitelno as Partial<StoreRecord>).city,
     phone: red.phone ?? (dopolnitelno as Partial<StoreRecord>).phone,
+    lat:
+      typeof red.lat === 'number'
+        ? red.lat
+        : (dopolnitelno as Partial<StoreRecord>).lat,
+    lng:
+      typeof red.lng === 'number'
+        ? red.lng
+        : (dopolnitelno as Partial<StoreRecord>).lng,
   } as StoreRecord;
 }
 
@@ -56,10 +64,27 @@ export function storeRecordVoRed(
   firmaId = 'ag-sembol'
 ): RedStoreBaza {
   const zapis = dukan as unknown as Record<string, unknown>;
-  const latVrednost =
-    typeof zapis.lat === 'number' ? zapis.lat : null;
-  const lngVrednost =
-    typeof zapis.lng === 'number' ? zapis.lng : null;
+  const latVrednost = typeof zapis.lat === 'number' ? zapis.lat : null;
+  const lngVrednost = typeof zapis.lng === 'number' ? zapis.lng : null;
+
+  const lesniPodatoci: Record<string, unknown> = {};
+  Object.entries(zapis).forEach(([kluc, vrednost]) => {
+    if (
+      kluc === 'id' ||
+      kluc === 'code' ||
+      kluc === 'name' ||
+      kluc === 'address' ||
+      kluc === 'city' ||
+      kluc === 'phone' ||
+      kluc === 'lat' ||
+      kluc === 'lng'
+    ) {
+      return;
+    }
+    if (vrednost !== undefined && vrednost !== null && vrednost !== '') {
+      lesniPodatoci[kluc] = vrednost;
+    }
+  });
 
   return {
     id: dukan.id,
@@ -72,6 +97,6 @@ export function storeRecordVoRed(
     lat: latVrednost,
     lng: lngVrednost,
     is_active: true,
-    extra_data: zapis,
+    extra_data: lesniPodatoci,
   };
 }
