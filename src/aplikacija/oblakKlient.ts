@@ -1,8 +1,7 @@
 import type { RemotePayload } from './vidoviIRuti';
 
-const CLOUD_BIN_URL = 'https://api.jsonbin.io/v3/b/6b15ee8575de94618d47ee94';
-const CLOUD_API_KEY =
-  '$2a$10$.0LxgnbjkqGLLKbEkbk0GONAeIo2NnTg/bQK.f8FwKe8ZFtTr4r/m';
+const CLOUD_BIN_URL = '';
+const CLOUD_API_KEY = '';
 
 function kreirajZaglavja(): Record<string, string> {
   const headers: Record<string, string> = {
