@@ -36,6 +36,8 @@ interface StoresPanelProps {
 function getRoleLabel(role: UserRole): string {
   if (role === 'driver') return 'Шофер';
   if (role === 'warehouse') return 'Магацин';
+  if (role === 'administracija') return 'Администрација';
+  if (role === 'supervizor') return 'Топ-менаџмент';
   return 'Комерцијалист';
 }
 
@@ -438,7 +440,7 @@ export default function StoresPanel({
               Внесување корисници
             </div>
             <div className="text-xs text-slate-500">
-              Шофери, комерцијалисти и магацин ({users.length})
+              Шофери, комерцијалисти, магацин, администрација и топ-менаџмент ({users.length})
             </div>
           </button>
 
@@ -495,7 +497,7 @@ export default function StoresPanel({
 
         <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 space-y-4">
           <h3 className="text-base font-bold text-slate-900">
-            Креирање корисници (Шофер / Комерцијалист / Магацин)
+            Креирање корисници (Шофер / Комерцијалист / Магацин / Администрација / Топ-менаџмент)
           </h3>
 
           <form
@@ -524,6 +526,8 @@ export default function StoresPanel({
               <option value="driver">Шофер</option>
               <option value="commercialist">Комерцијалист</option>
               <option value="warehouse">Магацин</option>
+              <option value="administracija">Администрација</option>
+              <option value="supervizor">Топ-менаџмент</option>
             </select>
             <button
               type="submit"
