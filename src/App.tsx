@@ -603,7 +603,29 @@ export default function App() {
           prikazan={updateRequiredBanner}
           onApply={handleApplyForcedUpdate}
         />
-        <AdministracijaEkran user={activeUser} onLogout={handleLogoutAll} />
+        <div className="max-w-6xl mx-auto space-y-4">
+          {renderToast()}
+          <AdministracijaEkran
+            user={activeUser}
+            stores={stores}
+            users={users}
+            driverRoutes={driverRoutes}
+            commNotes={commNotes}
+            isSyncing={isSyncing}
+            onImportStores={handleImportStores}
+            onUpdateStore={handleUpdateStore}
+            onDeleteStore={handleDeleteStore}
+            onDeleteManyStores={handleDeleteManyStores}
+            onAddUser={handleAddUser}
+            onDeleteUser={handleDeleteUser}
+            onSaveCommNote={handleSaveCommNote}
+            onSaveDriverRoute={handleSaveDriverRoute}
+            onRecordActivity={handleRecordActivityLog}
+            onRefresh={() => void pullLatestFromCloud(true)}
+            onLogout={handleLogoutAll}
+            onNotify={notify}
+          />
+        </div>
       </div>
     );
   }
