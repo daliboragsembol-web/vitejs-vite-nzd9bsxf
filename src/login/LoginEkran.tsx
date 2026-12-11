@@ -186,31 +186,35 @@ export const LoginEkran: React.FC<LoginEkranProps> = ({
   };
 
   return (
-    <div className="max-w-sm mx-auto mt-10 p-6 bg-white rounded-xl shadow border space-y-4">
-      <h2 className="text-xl font-bold text-center">Аг Сембол</h2>
+    <div className="max-w-sm mx-auto mt-10 p-6 bg-white text-slate-900 rounded-xl shadow border border-slate-200 space-y-4">
+      <h2 className="text-xl font-bold text-center text-slate-900">
+        Аг Сембол
+      </h2>
 
       <form onSubmit={handleSubmit} className="space-y-3">
         <div>
-          <label className="block text-sm font-medium mb-1">
+          <label className="block text-sm font-medium text-slate-800 mb-1">
             Корисничко име
           </label>
           <input
             type="text"
             value={korisnickoIme}
             onChange={(e) => setKorisnickoIme(e.target.value)}
-            className="w-full px-3 py-2 border rounded-lg"
+            className="w-full px-3 py-2 bg-white text-slate-900 placeholder:text-slate-400 caret-blue-600 border border-slate-300 rounded-lg"
             placeholder="Кирилица или латиница"
             disabled={vcituva || eBlokiran}
           />
         </div>
 
         <div>
-          <label className="block text-sm font-medium mb-1">Лозинка</label>
+          <label className="block text-sm font-medium text-slate-800 mb-1">
+            Лозинка
+          </label>
           <input
             type="password"
             value={lozinka}
             onChange={(e) => setLozinka(e.target.value)}
-            className="w-full px-3 py-2 border rounded-lg"
+            className="w-full px-3 py-2 bg-white text-slate-900 placeholder:text-slate-400 caret-blue-600 border border-slate-300 rounded-lg"
             placeholder="Внеси лозинка"
             disabled={vcituva || eBlokiran}
           />
@@ -250,7 +254,7 @@ export const LoginEkran: React.FC<LoginEkranProps> = ({
           </button>
 
           {pokaziUpatstvoEkran && (
-            <div className="p-3 bg-slate-50 border rounded-lg text-xs text-slate-700 space-y-1.5">
+            <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-700 space-y-1.5">
               {eIos ? (
                 <>
                   <p className="font-semibold text-slate-900">
@@ -301,7 +305,7 @@ export const LoginEkran: React.FC<LoginEkranProps> = ({
       )}
 
       {pokaziReset && (
-        <div className="p-3 bg-gray-50 border rounded-lg space-y-2 text-sm">
+        <div className="p-3 bg-gray-50 border border-slate-200 rounded-lg space-y-2 text-sm text-slate-800">
           <p>
             Ќе се испрати известување до администраторот за корисникот:{' '}
             <strong>{korisnickoIme || '(невнесено)'}</strong>
@@ -320,7 +324,7 @@ export const LoginEkran: React.FC<LoginEkranProps> = ({
       {rezultat?.uspesno &&
         rezultat.korisnik?.uloga === 'admin' &&
         rezultat.adminUpdate?.imaNovUpdate && (
-          <div className="p-3 bg-yellow-50 border border-yellow-300 rounded-lg space-y-2 text-sm">
+          <div className="p-3 bg-yellow-50 border border-yellow-300 rounded-lg space-y-2 text-sm text-slate-900">
             <p className="font-semibold">{rezultat.adminUpdate.poraka}</p>
             <div className="flex gap-2">
               <button
@@ -342,7 +346,7 @@ export const LoginEkran: React.FC<LoginEkranProps> = ({
         )}
 
       {poraka && (
-        <p className="text-sm text-center text-gray-700 bg-gray-100 p-2 rounded">
+        <p className="text-sm text-center text-slate-800 bg-slate-100 p-2 rounded">
           {poraka}
         </p>
       )}
