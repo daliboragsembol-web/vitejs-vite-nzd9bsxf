@@ -1,8 +1,10 @@
 import {
   DEFAULT_ADMIN_PASSWORD,
+  getLocalUpdateToken,
   loadLocalAdminPassword,
   loadLocalUsers,
   persistLocalAdminPassword,
+  setLocalUpdateToken,
 } from '../aplikacija/lokalnaMemorija';
 import type { AppUser } from '../aplikacija/vidoviIRuti';
 import { zemiKorisniciOdBaza } from '../baza/korisniciIDukani';
@@ -25,20 +27,20 @@ export interface SesijaKorisnik {
   firmaId: string;
 }
 
-export interface RezultatNajava {
-  uspeh: boolean;
-  sesija?: SesijaKorisnik;
-  poraka?: string;
+export interface AdminUpdateIzvestuvanje {
+  imaNovUpdate: boolean;
+  potrebenToken: string;
+  poraka: string;
 }
 
 export interface RezultatOdNajava {
-  uspeh: boolean;
-  sesija?: SesijaKorisnik;
-  poraka?: string;
-  trebaAdminUpdateToken?: boolean;
+  uspesno: boolean;
+  korisnik?: SesijaKorisnik;
+  poraka: string;
+  adminUpdate?: AdminUpdateIzvestuvanje;
 }
 
-interface RedKompanijaLozinka {
+interface RedKompanijaPodatoci {
   id: string;
   admin_password?: string | null;
   required_update_token?: string | null;
@@ -100,7 +102,7 @@ export async function zemiAktivnaAdminLozinka(
       return bazaLozinka;
     }
 
-    const kompanii = await zemiOdTabela<RedKompanijaLozinka>('companies', {
+    const kompanii = await zemiOdTabela<RedKompanijaPodatoci>('companies', {
       id: `eq.${firmaId}`,
     });
     const bazaKompanijaLozinka = kompanii[0]?.admin_password
@@ -141,24 +143,46 @@ export async function sinhronizirajKorisniciVoMemorija(
   return lokalni;
 }
 
-export async function najaviKorisnik(
+async function proveriAdminUpdate(
+  firmaId: string
+): Promise<AdminUpdateIzvestuvanje | undefined> {
+  try {
+    const kompanii = await zemiOdTabela<RedKompanijaPodatoci>('companies', {
+      id: `eq.${firmaId}`,
+    });
+    const token = String(kompanii[0]?.required_update_token || '').trim();
+    const lokalenToken = getLocalUpdateToken().trim();
+    if (token && token !== lokalenToken) {
+      return {
+        imaNovUpdate: true,
+        potrebenToken: token,
+        poraka: 'Достапно е ново ажурирање за администратор.',
+      };
+    }
+  } catch {
+    // игнорирај
+  }
+  return undefined;
+}
+
+export async function izvrsiNajava(
   korisnickoImeVnes: string,
   lozinkaVnes: string,
   firmaId = 'ag-sembol'
-): Promise<RezultatNajava> {
+): Promise<RezultatOdNajava> {
   const korisnickoIme = normalizirajKorisnickoIme(korisnickoImeVnes);
   const lozinka = normalizirajLozinka(lozinkaVnes);
 
   if (!korisnickoIme) {
     return {
-      uspeh: false,
+      uspesno: false,
       poraka: 'Внесете корисничко име.',
     };
   }
 
   if (!lozinka) {
     return {
-      uspeh: false,
+      uspesno: false,
       poraka: 'Внесете лозинка.',
     };
   }
@@ -166,20 +190,23 @@ export async function najaviKorisnik(
   if (korisnickoIme === 'admin') {
     const aktivnaAdminLozinka = await zemiAktivnaAdminLozinka(firmaId);
     if (lozinka === aktivnaAdminLozinka) {
+      const adminUpdate = await proveriAdminUpdate(firmaId);
       return {
-        uspeh: true,
-        sesija: {
+        uspesno: true,
+        korisnik: {
           id: `admin-${firmaId}`,
           korisnickoIme: 'admin',
           uloga: 'admin',
           ime: 'Администратор',
           firmaId,
         },
+        poraka: 'Успешна најава како администратор.',
+        adminUpdate,
       };
     }
 
     return {
-      uspeh: false,
+      uspesno: false,
       poraka: 'Погрешно корисничко име или лозинка.',
     };
   }
@@ -195,14 +222,15 @@ export async function najaviKorisnik(
 
   if (lokalnoPogoduvanje) {
     return {
-      uspeh: true,
-      sesija: {
+      uspesno: true,
+      korisnik: {
         id: lokalnoPogoduvanje.id,
         korisnickoIme: lokalnoPogoduvanje.username,
         uloga: mapirajAppUlogaVoSesijaUloga(lokalnoPogoduvanje.role),
         ime: lokalnoPogoduvanje.name,
         firmaId,
       },
+      poraka: 'Успешна најава.',
     };
   }
 
@@ -215,39 +243,32 @@ export async function najaviKorisnik(
 
   if (bazaPogoduvanje) {
     return {
-      uspeh: true,
-      sesija: {
+      uspesno: true,
+      korisnik: {
         id: bazaPogoduvanje.id,
         korisnickoIme: bazaPogoduvanje.username,
         uloga: mapirajAppUlogaVoSesijaUloga(bazaPogoduvanje.role),
         ime: bazaPogoduvanje.name,
         firmaId,
       },
+      poraka: 'Успешна најава.',
     };
   }
 
   return {
-    uspeh: false,
+    uspesno: false,
     poraka: 'Погрешно корисничко име или лозинка.',
   };
-}
-
-export async function izvrsiNajava(
-  korisnickoImeVnes: string,
-  lozinkaVnes: string,
-  firmaId = 'ag-sembol'
-): Promise<RezultatOdNajava> {
-  return najaviKorisnik(korisnickoImeVnes, lozinkaVnes, firmaId);
 }
 
 export async function ispratiBaranjeZaResetLozinka(
   korisnickoImeVnes: string,
   firmaId = 'ag-sembol'
-): Promise<{ uspeh: boolean; poraka: string }> {
+): Promise<{ uspesno: boolean; poraka: string }> {
   const korisnickoIme = normalizirajKorisnickoIme(korisnickoImeVnes);
   if (!korisnickoIme) {
     return {
-      uspeh: false,
+      uspesno: false,
       poraka: 'Внесете корисничко име.',
     };
   }
@@ -267,36 +288,17 @@ export async function ispratiBaranjeZaResetLozinka(
   }
 
   return {
-    uspeh: true,
+    uspesno: true,
     poraka: 'Барањето за ресетирање лозинка е испратено до администраторот.',
   };
 }
 
-export async function potvrdiAdminUpdateToken(
-  token: string,
-  firmaId = 'ag-sembol'
-): Promise<{ uspeh: boolean; poraka?: string }> {
-  const cistToken = token.trim();
-  if (!cistToken) {
-    return {
-      uspeh: false,
-      poraka: 'Внесете код за потврда.',
-    };
-  }
-
-  try {
-    const kompanii = await zemiOdTabela<RedKompanijaLozinka>('companies', {
-      id: `eq.${firmaId}`,
-    });
-    const ocekuvan = String(kompanii[0]?.required_update_token || '').trim();
-    if (!ocekuvan || ocekuvan === cistToken) {
-      return { uspeh: true };
-    }
-    return {
-      uspeh: false,
-      poraka: 'Погрешен токен за ажурирање.',
-    };
-  } catch {
-    return { uspeh: true };
+export function potvrdiAdminUpdateToken(
+  _firmaId: string,
+  token: string
+): void {
+  const cistToken = String(token || '').trim();
+  if (cistToken) {
+    setLocalUpdateToken(cistToken);
   }
 }
