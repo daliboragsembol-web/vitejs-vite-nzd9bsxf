@@ -61,3 +61,21 @@ export async function zacuvajSiteKorisniciVoSupabase(
   );
   await ispratiIliZacuvajOffline('app_users', redovi);
 }
+
+export async function zacuvajAdminLozinkaVoSupabase(
+  novaLozinka: string,
+  firmaId = 'ag-sembol'
+): Promise<void> {
+  const cista = novaLozinka.trim();
+  if (!cista) return;
+  await ispratiIliZacuvajOffline('app_users', [
+    {
+      id: `admin-${firmaId}`,
+      company_id: firmaId,
+      username: 'admin',
+      password: cista,
+      role: 'admin',
+      name: 'Администратор',
+    },
+  ]);
+}
