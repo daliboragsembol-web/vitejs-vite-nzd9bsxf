@@ -202,7 +202,8 @@ async function preprocessImageForSixDigitOcr(
         const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
         const data = imageData.data;
         for (let i = 0; i < data.length; i += 4) {
-          const gray = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+          const gray =
+            0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
           const boosted = gray < 145 ? 0 : 255;
           data[i] = boosted;
           data[i + 1] = boosted;
@@ -327,11 +328,16 @@ export default function DriverWorkspace({
   const mapInstanceRef = useRef<any>(null);
   const markersLayerRef = useRef<any>(null);
   const lastFetchedIdsRef = useRef<string>('');
+  const lastRouteIdRef = useRef<string | undefined>(undefined);
 
   useEffect(() => {
-    setNavBatchIndex(0);
-    setNavStarted(false);
-  }, [activeRoute?.id, activeRoute?.stops?.length]);
+    const currentRouteId = activeRoute?.id;
+    if (lastRouteIdRef.current !== currentRouteId) {
+      lastRouteIdRef.current = currentRouteId;
+      setNavBatchIndex(0);
+      setNavStarted(false);
+    }
+  }, [activeRoute?.id]);
 
   const storeById = useMemo(() => {
     const map = new Map<string, StoreRecord>();
@@ -365,7 +371,7 @@ export default function DriverWorkspace({
       plannedStores,
       onRecordActivity,
     });
-  }, [screen, activeRoute, onRecordActivity, storeById, driverKey]);
+  }, [screen, activeRoute?.id, onRecordActivity, storeById, driverKey]);
 
   const getStoreNote = (st?: StoreRecord, storeId?: string) => {
     const id = String(storeId || st?.id || '');
@@ -488,7 +494,9 @@ export default function DriverWorkspace({
       return;
     }
     setCreateMode('none');
-    setDraftStoreIds(activeRoute.stops.map((st) => String(st.storeId)));
+    setDraftStoreIds(
+      (activeRoute.stops || []).map((st) => String(st.storeId || ''))
+    );
     setPositionDrafts({});
     setAddedBatches([]);
     setCodeKeypadValue('');
@@ -529,7 +537,9 @@ export default function DriverWorkspace({
       const b = String(targetStore.code || '')
         .trim()
         .toLowerCase();
-      return Boolean(a && b && (a === b || a.replace(/^0+/, '') === b.replace(/^0+/, '')));
+      return Boolean(
+        a && b && (a === b || a.replace(/^0+/, '') === b.replace(/^0+/, ''))
+      );
     });
 
     if (sameCodeList.length > 1) {
@@ -540,7 +550,11 @@ export default function DriverWorkspace({
       return;
     }
 
-    if (info.hasMultipleBranches && info.matches.length > 1 && !targetStore.code) {
+    if (
+      info.hasMultipleBranches &&
+      info.matches.length > 1 &&
+      !targetStore.code
+    ) {
       setBranchPrompt({
         queryLabel,
         candidates: info.matches,
@@ -653,8 +667,7 @@ export default function DriverWorkspace({
           .toLowerCase();
         const codeNoZero = code.replace(/^0+/, '');
         return (
-          code.includes(q) ||
-          (qNoZero && codeNoZero.includes(qNoZero))
+          code.includes(q) || (qNoZero && codeNoZero.includes(qNoZero))
         );
       })
       .slice(0, 30);
@@ -681,10 +694,7 @@ export default function DriverWorkspace({
         .trim()
         .toLowerCase();
       const codeNoZero = code.replace(/^0+/, '');
-      return (
-        code === q ||
-        (qNoZero && codeNoZero === qNoZero)
-      );
+      return code === q || (qNoZero && codeNoZero === qNoZero);
     });
 
     if (exactMatches.length === 1) {
@@ -755,7 +765,10 @@ export default function DriverWorkspace({
         {
           tessedit_char_whitelist: '0123456789\n ',
           logger: (m: any) => {
-            if (m?.status === 'recognizing text' && typeof m.progress === 'number') {
+            if (
+              m?.status === 'recognizing text' &&
+              typeof m.progress === 'number'
+            ) {
               const pct = Math.round(m.progress * 100);
               setScanProgressText(`Се читаат шифрите: ${pct}%...`);
             }
@@ -806,11 +819,7 @@ export default function DriverWorkspace({
 
   const addStoresByCodeList = (rawCodes: string[]) => {
     const cleanedCodes = Array.from(
-      new Set(
-        rawCodes
-          .map((c) => c.trim().toLowerCase())
-          .filter(Boolean)
-      )
+      new Set(rawCodes.map((c) => c.trim().toLowerCase()).filter(Boolean))
     );
     if (!cleanedCodes.length) {
       onNotify('error', 'Нема шифри за додавање.');
@@ -829,8 +838,7 @@ export default function DriverWorkspace({
           .toLowerCase();
         const sCodeNoZero = sCode.replace(/^0+/, '');
         return (
-          sCode === code ||
-          (codeNoZero && sCodeNoZero === codeNoZero)
+          sCode === code || (codeNoZero && sCodeNoZero === codeNoZero)
         );
       });
 
@@ -865,7 +873,9 @@ export default function DriverWorkspace({
     } else if (multiBranchGroups.length === 0) {
       onNotify(
         'error',
-        `Нема совпаѓање во базата за: ${unmatchedCodes.join(', ') || 'внесените шифри'}`
+        `Нема совпаѓање во базата за: ${
+          unmatchedCodes.join(', ') || 'внесените шифри'
+        }`
       );
     }
   };
@@ -989,7 +999,9 @@ export default function DriverWorkspace({
 
     const oldMap = new Map<string, DriverRouteStop>();
     if (activeRoute) {
-      activeRoute.stops.forEach((st) => oldMap.set(String(st.storeId), st));
+      (activeRoute.stops || []).forEach((st) =>
+        oldMap.set(String(st.storeId), st)
+      );
     }
 
     const stops: DriverRouteStop[] = draftStoreIds.map((storeId) => {
@@ -1006,19 +1018,23 @@ export default function DriverWorkspace({
     });
 
     const now = Date.now();
-    onSaveRoute({
-      id: activeRoute?.id || `route-${now}`,
-      driverUsername: driverKey,
-      createdAt: activeRoute?.createdAt || now,
-      updatedAt: now,
-      isActive: true,
-      fullRouteLoaded: activeRoute?.fullRouteLoaded || false,
-      stops,
-    });
-    setNavBatchIndex(0);
-    setNavStarted(false);
-    onNotify('success', 'Рутата е зачувана.');
-    setScreen('active');
+    try {
+      onSaveRoute({
+        id: activeRoute?.id || `route-${now}`,
+        driverUsername: driverKey,
+        createdAt: activeRoute?.createdAt || now,
+        updatedAt: now,
+        isActive: true,
+        fullRouteLoaded: activeRoute?.fullRouteLoaded || false,
+        stops,
+      });
+      setNavBatchIndex(0);
+      setNavStarted(false);
+      onNotify('success', 'Рутата е зачувана.');
+      setScreen('active');
+    } catch {
+      onNotify('error', 'Настана грешка при зачувување на рутата.');
+    }
   };
 
   const handleDeleteOrFinishRoute = () => {
@@ -1031,28 +1047,39 @@ export default function DriverWorkspace({
       return;
     }
 
-    onSaveRoute({
-      ...activeRoute,
-      updatedAt: Date.now(),
-      isActive: false,
-      stops: [],
-    });
-    setDraftStoreIds([]);
-    setNavBatchIndex(0);
-    setNavStarted(false);
-    onNotify('success', 'Рутата е завршена и избришана.');
-    setScreen('menu');
+    try {
+      onSaveRoute({
+        ...activeRoute,
+        updatedAt: Date.now(),
+        isActive: false,
+        stops: [],
+      });
+      setDraftStoreIds([]);
+      setNavBatchIndex(0);
+      setNavStarted(false);
+      onNotify('success', 'Рутата е завршена и избришана.');
+      setScreen('menu');
+    } catch {
+      onNotify('error', 'Настана грешка при завршување на рутата.');
+    }
   };
 
   const updateStop = (storeId: string, patch: Partial<DriverRouteStop>) => {
-    if (!activeRoute) return;
-    onSaveRoute({
-      ...activeRoute,
-      updatedAt: Date.now(),
-      stops: activeRoute.stops.map((st) =>
-        String(st.storeId) === String(storeId) ? { ...st, ...patch } : st
-      ),
-    });
+    if (!activeRoute || !Array.isArray(activeRoute.stops)) return;
+    const targetId = String(storeId || '');
+    if (!targetId) return;
+
+    try {
+      onSaveRoute({
+        ...activeRoute,
+        updatedAt: Date.now(),
+        stops: activeRoute.stops.map((st) =>
+          String(st?.storeId || '') === targetId ? { ...st, ...patch } : st
+        ),
+      });
+    } catch {
+      onNotify('error', 'Настана грешка при промена на статусот.');
+    }
   };
 
   const isStopResolved = (stop: DriverRouteStop) => {
@@ -1073,7 +1100,7 @@ export default function DriverWorkspace({
   const handleNavigateStop = async (stop: DriverRouteStop, idx: number) => {
     if (idx > 0 && activeRoute) {
       const prevStop = activeRoute.stops[idx - 1];
-      if (!isStopResolved(prevStop)) {
+      if (prevStop && !isStopResolved(prevStop)) {
         const prevStore = storeById.get(String(prevStop.storeId));
         onNotify(
           'error',
@@ -1501,7 +1528,7 @@ export default function DriverWorkspace({
     </div>
   );
 
-  // ГЛАВНО МЕНИ НА ШОФЕРОТ (останува исто)
+  // ГЛАВНО МЕНИ НА ШОФЕРОТ
   if (screen === 'menu') {
     const activeCount = activeRoute?.stops?.length || 0;
     const loadedCount =
@@ -1559,12 +1586,12 @@ export default function DriverWorkspace({
   }
 
   if (screen === 'load') {
-    const stops = activeRoute?.stops || [];
+    const stops = Array.isArray(activeRoute?.stops) ? activeRoute.stops : [];
     const reversedStopsForLoad = [...stops]
       .map((st, originalIdx) => ({ st, routeNumber: originalIdx + 1 }))
       .reverse();
     const loadedCount = stops.filter(
-      (s) => s.warehouseStatus === 'loaded'
+      (s) => s?.warehouseStatus === 'loaded'
     ).length;
 
     return (
@@ -1592,7 +1619,8 @@ export default function DriverWorkspace({
                   Утоварено: {loadedCount} / {stops.length} дуќани
                 </div>
                 <div className="text-xs text-slate-500">
-                  Редоследот е обратен од рутата — последниот дуќан за достава се товари прв.
+                  Редоследот е обратен од рутата — последниот дуќан за достава се
+                  товари прв.
                 </div>
               </div>
               <button
@@ -1606,13 +1634,16 @@ export default function DriverWorkspace({
 
             <div className="space-y-2">
               {reversedStopsForLoad.map(({ st, routeNumber }, loadIdx) => {
-                const store: any = storeById.get(String(st.storeId));
-                const isLoaded = st.warehouseStatus === 'loaded';
-                const note = getStoreNote(store, st.storeId);
+                const stopStoreId = String(st?.storeId || '');
+                const store: any = stopStoreId
+                  ? storeById.get(stopStoreId)
+                  : null;
+                const isLoaded = st?.warehouseStatus === 'loaded';
+                const note = getStoreNote(store, stopStoreId);
 
                 return (
                   <div
-                    key={`${st.storeId}-${routeNumber}`}
+                    key={`load-${stopStoreId || 'item'}-${routeNumber}`}
                     className={`rounded-xl border p-3.5 flex flex-wrap items-center justify-between gap-2 ${
                       isLoaded
                         ? 'bg-emerald-50/60 border-emerald-200'
@@ -1622,7 +1653,7 @@ export default function DriverWorkspace({
                     <div className="min-w-0 flex-1">
                       <div className="font-bold text-slate-900">
                         {loadIdx + 1}. утовар (во рута #{routeNumber}) — [
-                        {store?.code || '—'}] {store?.name || 'Дуќан'}
+                        {String(store?.code || '—')}] {String(store?.name || 'Дуќан')}
                       </div>
                       {note && (
                         <div className="text-sm text-amber-900 font-medium mt-0.5">
@@ -1634,7 +1665,7 @@ export default function DriverWorkspace({
                     <button
                       type="button"
                       onClick={() =>
-                        updateStop(String(st.storeId), {
+                        updateStop(stopStoreId, {
                           warehouseStatus: isLoaded ? 'pending' : 'loaded',
                         })
                       }
@@ -1854,7 +1885,8 @@ export default function DriverWorkspace({
               </div>
               {!codeKeypadValue.trim() ? (
                 <div className="text-sm text-slate-500 py-3">
-                  Стисни на бројките погоре за да се појават дуќаните со таа шифра.
+                  Стисни на бројките погоре за да се појават дуќаните со таа
+                  шифра.
                 </div>
               ) : codeMatches.length === 0 ? (
                 <div className="text-sm text-rose-700 bg-rose-50 border border-rose-200 rounded-xl p-3">
@@ -1933,7 +1965,8 @@ export default function DriverWorkspace({
 
             {!nameQuery.trim() ? (
               <div className="text-sm text-slate-500 py-3">
-                Внеси неколку букви за да ги видиш сите дуќани од базата што содржат тие букви.
+                Внеси неколку букви за да ги видиш сите дуќани од базата што
+                содржат тие букви.
               </div>
             ) : nameMatches.length === 0 ? (
               <div className="text-sm text-rose-700 bg-rose-50 border border-rose-200 rounded-xl p-3">
@@ -1964,10 +1997,7 @@ export default function DriverWorkspace({
                       <button
                         type="button"
                         onClick={() =>
-                          selectStoreWithBranchCheck(
-                            st,
-                            st.name || nameQuery
-                          )
+                          selectStoreWithBranchCheck(st, st.name || nameQuery)
                         }
                         className={`px-4 py-2.5 rounded-xl text-sm font-extrabold shrink-0 ${
                           already
@@ -2052,11 +2082,13 @@ export default function DriverWorkspace({
                       >
                         {code}{' '}
                         <span className="text-xs font-semibold opacity-90">
-                          ({matchedStores.length > 0
+                          (
+                          {matchedStores.length > 0
                             ? matchedStores.length === 1
                               ? matchedStores[0].name || 'ок'
                               : `${matchedStores.length} подр.`
-                            : 'нема во база'})
+                            : 'нема во база'}
+                          )
                         </span>
                       </button>
                     );
@@ -2338,17 +2370,17 @@ export default function DriverWorkspace({
   }
 
   // АКТИВНА РУТА — ЗГОЛЕМЕНИ КОПЧИЊА + ЗАВРШИ / БРИШИ РУТА + УРЕДИ РУТА
-  const stops = activeRoute?.stops || [];
-  const stopStoreIds = stops.map((s) => String(s.storeId));
+  const stops = Array.isArray(activeRoute?.stops) ? activeRoute.stops : [];
+  const stopStoreIds = stops.map((s) => String(s?.storeId || ''));
   const batches = getRouteBatches(stopStoreIds);
   const currentBatch = batches[navBatchIndex] || [];
   const hasMultipleBatches = batches.length > 1;
 
   const doneCount = stops.filter(
-    (s) => s.deliveryStatus === 'completed'
+    (s) => s?.deliveryStatus === 'completed'
   ).length;
   const delayedCount = stops.filter(
-    (s) => s.deliveryStatus === 'delayed'
+    (s) => s?.deliveryStatus === 'delayed'
   ).length;
 
   return (
@@ -2429,16 +2461,19 @@ export default function DriverWorkspace({
 
           <div className="space-y-2.5">
             {stops.map((st, idx) => {
-              const store: any = storeById.get(String(st.storeId));
-              const note = getStoreNote(store, st.storeId);
-              const isDone = st.deliveryStatus === 'completed';
-              const isDelayed = st.deliveryStatus === 'delayed';
+              const stopStoreId = String(st?.storeId || '');
+              const store: any = stopStoreId
+                ? storeById.get(stopStoreId)
+                : null;
+              const note = getStoreNote(store, stopStoreId);
+              const isDone = st?.deliveryStatus === 'completed';
+              const isDelayed = st?.deliveryStatus === 'delayed';
 
               if (isDone) {
                 return (
                   <div
-                    key={`${st.storeId}-${idx}`}
-                    onClick={() => handleThinRowTap(String(st.storeId))}
+                    key={`stop-${stopStoreId || 'item'}-${idx}`}
+                    onClick={() => handleThinRowTap(stopStoreId)}
                     className="rounded-xl border border-emerald-200 bg-emerald-50/70 px-3.5 py-2.5 flex items-center justify-between gap-2 cursor-pointer"
                   >
                     <div className="min-w-0 flex items-center gap-2">
@@ -2446,7 +2481,7 @@ export default function DriverWorkspace({
                         #{idx + 1}
                       </span>
                       <span className="text-sm font-bold text-emerald-950 truncate">
-                        [{store?.code || '—'}] {store?.name || 'Дуќан'}
+                        [{String(store?.code || '—')}] {String(store?.name || 'Дуќан')}
                       </span>
                       <span className="text-xs font-semibold text-emerald-700 shrink-0">
                         - Завршено ✓
@@ -2456,7 +2491,7 @@ export default function DriverWorkspace({
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
-                        updateStop(String(st.storeId), {
+                        updateStop(stopStoreId, {
                           deliveryStatus: 'pending',
                           delayReason: undefined,
                           delayNote: '',
@@ -2472,7 +2507,7 @@ export default function DriverWorkspace({
 
               return (
                 <div
-                  key={`${st.storeId}-${idx}`}
+                  key={`stop-${stopStoreId || 'item'}-${idx}`}
                   className={`rounded-2xl border p-4 space-y-3 ${
                     isDelayed
                       ? 'bg-rose-50/40 border-rose-200'
@@ -2482,8 +2517,7 @@ export default function DriverWorkspace({
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
                       <div className="text-base font-extrabold text-slate-900">
-                        #{idx + 1} [{store?.code || '—'}]{' '}
-                        {store?.name || 'Дуќан'}
+                        #{idx + 1} [{String(store?.code || '—')}] {String(store?.name || 'Дуќан')}
                       </div>
                       {(store?.address || store?.city) && (
                         <div className="text-sm text-slate-500 flex items-center gap-1 mt-0.5">
@@ -2516,7 +2550,7 @@ export default function DriverWorkspace({
                     <button
                       type="button"
                       onClick={() =>
-                        updateStop(String(st.storeId), {
+                        updateStop(stopStoreId, {
                           deliveryStatus: 'completed',
                           delayReason: undefined,
                           delayNote: '',
@@ -2530,7 +2564,7 @@ export default function DriverWorkspace({
                     <button
                       type="button"
                       onClick={() =>
-                        updateStop(String(st.storeId), {
+                        updateStop(stopStoreId, {
                           deliveryStatus: 'delayed',
                           delayReason: st.delayReason || DELAY_REASONS[0],
                         })
@@ -2553,7 +2587,7 @@ export default function DriverWorkspace({
                       <select
                         value={st.delayReason || DELAY_REASONS[0]}
                         onChange={(e) =>
-                          updateStop(String(st.storeId), {
+                          updateStop(stopStoreId, {
                             deliveryStatus: 'delayed',
                             delayReason: e.target.value as DelayReasonType,
                           })
@@ -2580,7 +2614,7 @@ export default function DriverWorkspace({
                         type="text"
                         value={st.delayNote || ''}
                         onChange={(e) =>
-                          updateStop(String(st.storeId), {
+                          updateStop(stopStoreId, {
                             deliveryStatus: 'delayed',
                             delayNote: e.target.value,
                           })
