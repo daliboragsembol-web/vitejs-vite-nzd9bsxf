@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import StoresPanel from './components/StoresPanel';
 import DriverWorkspace from './components/DriverWorkspace';
 import CommercialistWorkspace from './components/CommercialistWorkspace';
@@ -73,6 +73,10 @@ export type {
   UserRole,
 };
 
+const WORKDAY_HOURS = 8;
+const WORKDAY_MINUTES = WORKDAY_HOURS * 60;
+const IDLE_TIMEOUT_MS = 4 * 60 * 1000;
+
 export default function App() {
   const [stores, setStores] = useState<StoreRecord[]>(loadLocalStores);
   const [users, setUsers] = useState<AppUser[]>(loadLocalUsers);
@@ -97,6 +101,15 @@ export default function App() {
   const [toast, setToast] = useState<{
     type: 'success' | 'error';
     text: string;
+  } | null>(null);
+
+  const activeSessionRef = useRef<{
+    username: string;
+    role: 'driver' | 'commercialist' | 'warehouse';
+    dateKey: string;
+    accumulatedMs: number;
+    lastTickAt: number | null;
+    lastInteractionAt: number;
   } | null>(null);
 
   const notify = useCallback((type: 'success' | 'error', text: string) => {
@@ -374,6 +387,130 @@ export default function App() {
     },
     [stores, users, driverRoutes, commNotes, aktivnaFirmaId]
   );
+
+  // Следење на активно користење на апликацијата во однос на 8 часа работен ден
+  useEffect(() => {
+    const trackedRole: 'driver' | 'commercialist' | 'warehouse' | null =
+      !isAdminLoggedIn &&
+      (activeUser?.role === 'driver' ||
+        activeUser?.role === 'commercialist' ||
+        activeUser?.role === 'warehouse')
+        ? activeUser.role
+        : null;
+
+    const username = String(
+      activeUser?.username || activeUser?.name || ''
+    ).trim();
+
+    if (!trackedRole || !username) {
+      activeSessionRef.current = null;
+      return;
+    }
+
+    const now = Date.now();
+    activeSessionRef.current = {
+      username,
+      role: trackedRole,
+      dateKey: getTodayDateKey(),
+      accumulatedMs: 0,
+      lastTickAt:
+        typeof document !== 'undefined' && document.visibilityState === 'visible'
+          ? now
+          : null,
+      lastInteractionAt: now,
+    };
+
+    const flushActiveTime = (currentNow: number) => {
+      const sess = activeSessionRef.current;
+      if (!sess) return;
+
+      const currentDateKey = getTodayDateKey();
+      if (sess.dateKey !== currentDateKey) {
+        sess.dateKey = currentDateKey;
+        sess.accumulatedMs = 0;
+      }
+
+      if (sess.lastTickAt !== null) {
+        const delta = Math.max(0, currentNow - sess.lastTickAt);
+        const isIdle = currentNow - sess.lastInteractionAt > IDLE_TIMEOUT_MS;
+        if (!isIdle && delta > 0 && delta <= 60000) {
+          sess.accumulatedMs += delta;
+        }
+        sess.lastTickAt =
+          typeof document !== 'undefined' &&
+          document.visibilityState === 'visible' &&
+          !isIdle
+            ? currentNow
+            : null;
+      }
+
+      const activeMinutes = Math.round(sess.accumulatedMs / 60000);
+      const activeHours = Number((activeMinutes / 60).toFixed(2));
+      const pctOfEightHours = Number(
+        Math.min(100, (activeMinutes / WORKDAY_MINUTES) * 100).toFixed(1)
+      );
+
+      handleRecordActivityLog({
+        id: `active-8h-${sess.role}-${sess.username}-${sess.dateKey}`,
+        dateKey: sess.dateKey,
+        username: sess.username,
+        role: sess.role,
+        durationMinutes: activeMinutes,
+        isOnPlannedRoute: true,
+        status: `Активно користење: ${activeHours.toFixed(2)} од ${WORKDAY_HOURS} ч (${pctOfEightHours}%)`,
+        privateAdminNote: `Активно во апликација: ${activeHours.toFixed(2)}/${WORKDAY_HOURS} ч (${activeMinutes} мин)`,
+      });
+    };
+
+    const onActivity = () => {
+      const sess = activeSessionRef.current;
+      if (!sess) return;
+      const t = Date.now();
+      sess.lastInteractionAt = t;
+      if (
+        typeof document === 'undefined' ||
+        document.visibilityState === 'visible'
+      ) {
+        if (sess.lastTickAt === null) {
+          sess.lastTickAt = t;
+        }
+      }
+    };
+
+    const onVisibilityOrBlur = () => {
+      const t = Date.now();
+      flushActiveTime(t);
+      const sess = activeSessionRef.current;
+      if (sess) {
+        sess.lastTickAt =
+          typeof document !== 'undefined' &&
+          document.visibilityState === 'visible'
+            ? t
+            : null;
+      }
+    };
+
+    const interval = setInterval(() => {
+      flushActiveTime(Date.now());
+    }, 30000);
+
+    window.addEventListener('pointerdown', onActivity, { passive: true });
+    window.addEventListener('keydown', onActivity, { passive: true });
+    window.addEventListener('scroll', onActivity, { passive: true });
+    window.addEventListener('blur', onVisibilityOrBlur);
+    document.addEventListener('visibilitychange', onVisibilityOrBlur);
+
+    return () => {
+      clearInterval(interval);
+      flushActiveTime(Date.now());
+      window.removeEventListener('pointerdown', onActivity);
+      window.removeEventListener('keydown', onActivity);
+      window.removeEventListener('scroll', onActivity);
+      window.removeEventListener('blur', onVisibilityOrBlur);
+      document.removeEventListener('visibilitychange', onVisibilityOrBlur);
+      activeSessionRef.current = null;
+    };
+  }, [isAdminLoggedIn, activeUser, handleRecordActivityLog]);
 
   useEffect(() => {
     if (activityLogs.length === 0) return;
@@ -685,8 +822,10 @@ export default function App() {
             user={activeUser}
             stores={stores}
             driverRoutes={driverRoutes}
+            commNotes={commNotes}
             isSyncing={isSyncing}
             onUpdateRoute={handleSaveDriverRoute}
+            onRecordActivity={handleRecordActivityLog}
             onRefresh={() => void pullLatestFromCloud(true)}
             onLogout={handleLogoutAll}
             onNotify={notify}
@@ -809,6 +948,7 @@ export default function App() {
         {adminTab === 'reports' ? (
           <AdminRouteReports
             stores={stores}
+            driverRoutes={driverRoutes}
             activityLogs={combinedActivityLogs}
             users={users}
           />
