@@ -91,6 +91,17 @@ interface DriverCompletedReportRow {
   undeliveredDetails: string;
 }
 
+interface DriverLoadReportRow {
+  id: string;
+  dateKey: string;
+  username: string;
+  loadedCount: number;
+  totalCount: number;
+  loadPct: number;
+  statusText: string;
+  unloadedDetails: string;
+}
+
 interface UserSummaryRow {
   username: string;
   role: 'driver' | 'commercialist';
@@ -112,6 +123,7 @@ interface UserSummaryRow {
   gpsSuccessPct: number;
   locationChanges: LocationChangeRow[];
   driverCompletedReports: DriverCompletedReportRow[];
+  driverLoadReports: DriverLoadReportRow[];
 }
 
 function getYesterdayDateKey(): string {
@@ -307,6 +319,37 @@ function parseDriverCompletedReport(
   };
 }
 
+function parseDriverLoadReport(
+  item: RouteActivityLogEntry
+): DriverLoadReportRow | null {
+  const statusStr = String(item.status || '');
+  if (item.role !== 'driver' || !statusStr.startsWith('Успешен утовар:')) {
+    return null;
+  }
+
+  const m = statusStr.match(
+    /Успешен утовар:\s*(\d+)\s*од\s*(\d+)\s*\(([0-9.]+)%\)/i
+  );
+  const loadedCount = m ? Number.parseInt(m[1], 10) : 0;
+  const totalCount = m ? Number.parseInt(m[2], 10) : 0;
+  const loadPct = m
+    ? Number.parseFloat(m[3])
+    : totalCount > 0
+    ? Number(((loadedCount / totalCount) * 100).toFixed(1))
+    : 100;
+
+  return {
+    id: item.id,
+    dateKey: item.dateKey,
+    username: item.username,
+    loadedCount,
+    totalCount,
+    loadPct,
+    statusText: statusStr,
+    unloadedDetails: String(item.reasonLabel || '').trim(),
+  };
+}
+
 export default function AdminRouteReports({
   stores = [],
   activityLogs = [],
@@ -465,6 +508,18 @@ export default function AdminRouteReports({
     return map;
   }, [filteredRawLogs]);
 
+  const driverLoadReportsByUser = useMemo(() => {
+    const map = new Map<string, DriverLoadReportRow[]>();
+    filteredRawLogs.forEach((item) => {
+      const parsed = parseDriverLoadReport(item);
+      if (!parsed) return;
+      const list = map.get(parsed.username) || [];
+      list.push(parsed);
+      map.set(parsed.username, list);
+    });
+    return map;
+  }, [filteredRawLogs]);
+
   const locationChangesByUser = useMemo(() => {
     const map = new Map<string, LocationChangeRow[]>();
 
@@ -509,7 +564,8 @@ export default function AdminRouteReports({
       (item) =>
         item.status !== 'Ажурирана локација' &&
         !(item.oldLocation && item.newLocation) &&
-        !String(item.status || '').startsWith('Завршена рута:')
+        !String(item.status || '').startsWith('Завршена рута:') &&
+        !String(item.status || '').startsWith('Успешен утовар:')
     );
 
     const grouped = new Map<string, RouteActivityLogEntry[]>();
@@ -622,6 +678,7 @@ export default function AdminRouteReports({
 
       const locChanges = locationChangesByUser.get(u.username) || [];
       const driverReports = driverReportsByUser.get(u.username) || [];
+      const loadReports = driverLoadReportsByUser.get(u.username) || [];
       const assignedStoresCount =
         u.role === 'commercialist'
           ? plannedStoreCountByUser.get(u.username) || 0
@@ -648,12 +705,14 @@ export default function AdminRouteReports({
         gpsSuccessPct: 0,
         locationChanges: locChanges,
         driverCompletedReports: driverReports,
+        driverLoadReports: loadReports,
       });
     });
 
     displayedRows.forEach((row) => {
       const locChanges = locationChangesByUser.get(row.username) || [];
       const driverReports = driverReportsByUser.get(row.username) || [];
+      const loadReports = driverLoadReportsByUser.get(row.username) || [];
       const assignedStoresCount =
         row.role === 'commercialist'
           ? plannedStoreCountByUser.get(row.username) || 0
@@ -680,6 +739,7 @@ export default function AdminRouteReports({
         gpsSuccessPct: 0,
         locationChanges: locChanges,
         driverCompletedReports: driverReports,
+        driverLoadReports: loadReports,
       };
 
       existing.totalKm = Number((existing.totalKm + row.distanceKm).toFixed(1));
@@ -753,6 +813,7 @@ export default function AdminRouteReports({
     effectiveThreshold,
     locationChangesByUser,
     driverReportsByUser,
+    driverLoadReportsByUser,
     plannedStoreCountByUser,
   ]);
 
@@ -1262,6 +1323,36 @@ export default function AdminRouteReports({
                     </button>
                   </div>
                 </div>
+
+                {u.role === 'driver' && u.driverLoadReports.length > 0 && (
+                  <div className="rounded-xl border border-amber-200 bg-amber-50/50 p-2.5 space-y-1.5">
+                    <div className="text-xs font-extrabold text-amber-950">
+                      Извештаи за утовар ({u.driverLoadReports.length})
+                    </div>
+                    <div className="space-y-1">
+                      {u.driverLoadReports.map((rep) => (
+                        <div
+                          key={rep.id}
+                          className="text-xs text-slate-800 bg-white rounded-lg border border-amber-100 px-2.5 py-1.5"
+                        >
+                          <div className="font-extrabold text-slate-900">
+                            {rep.dateKey} — Шофер: {rep.username} • Успешен
+                            утовар:{' '}
+                            <span className="text-emerald-700">
+                              {rep.loadedCount} од {rep.totalCount}
+                            </span>{' '}
+                            • Успешност: <b>{rep.loadPct}%</b>
+                          </div>
+                          {rep.unloadedDetails && (
+                            <div className="text-[11px] text-rose-800 mt-0.5">
+                              {rep.unloadedDetails}
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
 
                 {u.role === 'driver' && u.driverCompletedReports.length > 0 && (
                   <div className="rounded-xl border border-blue-200 bg-blue-50/50 p-2.5 space-y-1.5">
