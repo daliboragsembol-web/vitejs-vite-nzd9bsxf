@@ -38,20 +38,23 @@ import { searchStoresWithBranches } from '../podruznici-i-sifri/podruzniciISifri
 
 type DriverScreen = 'menu' | 'create' | 'active' | 'load';
 type CreateOptionMode = 'none' | 'code' | 'name' | 'camera' | 'route';
+type UndeliveredReasonOption = DelayReasonType | 'Не стигнав / немав време';
 
-const DELAY_REASONS: DelayReasonType[] = [
+const DELAY_REASONS: UndeliveredReasonOption[] = [
   'Не ја сака робата',
   'Нема пари',
   'Затворен дуќан',
   'Погрешна локација',
+  'Не стигнав / немав време',
   'Останато',
 ];
 
-const DELAY_EXPLANATIONS: Record<DelayReasonType, string> = {
+const DELAY_EXPLANATIONS: Record<UndeliveredReasonOption, string> = {
   'Не ја сака робата': 'Купувачот одбива прием на дел или цела нарачка.',
   'Нема пари': 'Нема готовина / средства за плаќање при испорака.',
   'Затворен дуќан': 'Објектот е затворен во моментот на посета.',
   'Погрешна локација': 'Адресата или координатите не се совпаѓаат со терен.',
+  'Не стигнав / немав време': 'Не беше можно да се стигне навреме поради време/рута.',
   'Останато': 'Друга причина (задолжително наведи кратко објаснување).',
 };
 
@@ -321,15 +324,15 @@ export default function DriverWorkspace({
   // Модал за „Не однесена роба“ кај конкретен стоп
   const [undeliveredModal, setUndeliveredModal] = useState<{
     storeId: string;
-    reason: DelayReasonType;
+    reason: UndeliveredReasonOption;
     note: string;
   } | null>(null);
 
-  // Прашање при „Заврши“: Дали цела рута е однесена?
+  // Прашање при „Заврши“: Дали останатите од рутата се однесени?
   const [confirmWholeRouteModal, setConfirmWholeRouteModal] =
     useState<boolean>(false);
 
-  // Режим кога шоферот одбрал „Не“ (не е однесена цела рута)
+  // Режим кога шоферот одбрал „Не“
   const [partialDeliveryMode, setPartialDeliveryMode] =
     useState<boolean>(false);
 
@@ -1070,6 +1073,8 @@ export default function DriverWorkspace({
         const reason = s.delayReason
           ? s.delayReason === 'Останато' && s.delayNote
             ? `${s.delayReason}: ${s.delayNote}`
+            : s.delayNote
+            ? `${s.delayReason} (${s.delayNote})`
             : s.delayReason
           : 'Не однесена роба';
         return `${label} (${reason})`;
@@ -1118,17 +1123,23 @@ export default function DriverWorkspace({
     }
   };
 
+  // При „Да“: ги задржуваме веќе означените како „Не однесена роба“, а останатите се водат како однесени
   const handleWholeRouteYes = () => {
     if (!activeRoute) return;
-    const allDeliveredStops: DriverRouteStop[] = (
-      activeRoute.stops || []
-    ).map((st) => ({
-      ...st,
-      deliveryStatus: 'completed',
-      delayReason: undefined,
-      delayNote: '',
-    }));
-    finalizeRouteWithReport(activeRoute, allDeliveredStops);
+    const updatedStops: DriverRouteStop[] = (activeRoute.stops || []).map(
+      (st) => {
+        if (st.deliveryStatus === 'delayed') {
+          return st;
+        }
+        return {
+          ...st,
+          deliveryStatus: 'completed',
+          delayReason: undefined,
+          delayNote: '',
+        };
+      }
+    );
+    finalizeRouteWithReport(activeRoute, updatedStops);
   };
 
   const handleWholeRouteNo = () => {
@@ -1190,7 +1201,7 @@ export default function DriverWorkspace({
 
     updateStop(undeliveredModal.storeId, {
       deliveryStatus: 'delayed',
-      delayReason: undeliveredModal.reason,
+      delayReason: undeliveredModal.reason as DelayReasonType,
       delayNote: undeliveredModal.note.trim(),
     });
     setUndeliveredModal(null);
@@ -1542,7 +1553,10 @@ export default function DriverWorkspace({
           onChange={(e) =>
             setUndeliveredModal((prev) =>
               prev
-                ? { ...prev, reason: e.target.value as DelayReasonType }
+                ? {
+                    ...prev,
+                    reason: e.target.value as UndeliveredReasonOption,
+                  }
                 : null
             )
           }
@@ -1613,7 +1627,7 @@ export default function DriverWorkspace({
         onClick={(e) => e.stopPropagation()}
       >
         <div className="text-lg font-extrabold text-slate-900">
-          Дали цела рута е однесена?
+          Дали останатите од рутата се однесени?
         </div>
 
         <div className="grid grid-cols-2 gap-3 pt-1">
@@ -2626,7 +2640,9 @@ export default function DriverWorkspace({
                       onClick={() =>
                         setUndeliveredModal({
                           storeId: stopStoreId,
-                          reason: st.delayReason || DELAY_REASONS[0],
+                          reason:
+                            (st.delayReason as UndeliveredReasonOption) ||
+                            DELAY_REASONS[0],
                           note: st.delayNote || '',
                         })
                       }
