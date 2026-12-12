@@ -76,6 +76,16 @@ const UNLOADED_REASONS: UnloadedReasonOption[] = [
   'Останато',
 ];
 
+const WEEKDAYS = [
+  'Понеделник',
+  'Вторник',
+  'Среда',
+  'Четврток',
+  'Петок',
+  'Сабота',
+  'Недела',
+];
+
 interface DriverWorkspaceProps {
   user: AppUser;
   stores: StoreRecord[];
@@ -301,9 +311,9 @@ export default function DriverWorkspace({
     candidates: StoreRecord[];
   } | null>(null);
 
-  // Опција 4: Рута по комерцијалист и рута
+  // Опција 4: Избор на рута (Комерцијалист и Ден)
   const [selectedComm, setSelectedComm] = useState('');
-  const [selectedRouteName, setSelectedRouteName] = useState('');
+  const [selectedDay, setSelectedDay] = useState('');
   const [addedBatches, setAddedBatches] = useState<string[]>([]);
 
   // Опција 3: Слика / камера за 6-цифрени шифри
@@ -449,17 +459,17 @@ export default function DriverWorkspace({
     return Array.from(set).sort((a, b) => a.localeCompare(b));
   }, [safeStores, safeNotes]);
 
-  const routesList = useMemo(() => {
-    const set = new Set<string>();
+  const daysList = useMemo(() => {
+    const set = new Set<string>(WEEKDAYS);
     safeStores.forEach((s: any) => {
-      const r = String(s.route || '').trim();
-      if (r) set.add(r);
+      const d = String(s.day || s.visitDay || s.routeDay || '').trim();
+      if (d) set.add(d);
     });
-    return Array.from(set).sort((a, b) => a.localeCompare(b));
+    return Array.from(set);
   }, [safeStores]);
 
   const filteredStores = useMemo(() => {
-    const hasFilter = Boolean(selectedComm || selectedRouteName);
+    const hasFilter = Boolean(selectedComm || selectedDay);
     if (!hasFilter) return [];
 
     return safeStores.filter((s: any) => {
@@ -468,22 +478,19 @@ export default function DriverWorkspace({
       )
         .trim()
         .toLowerCase();
-      const rName = String(s.route || '')
+      const day = String(s.day || s.visitDay || s.routeDay || '')
         .trim()
         .toLowerCase();
 
       if (selectedComm && comm !== selectedComm.trim().toLowerCase()) {
         return false;
       }
-      if (
-        selectedRouteName &&
-        rName !== selectedRouteName.trim().toLowerCase()
-      ) {
+      if (selectedDay && day !== selectedDay.trim().toLowerCase()) {
         return false;
       }
       return true;
     });
-  }, [safeStores, selectedComm, selectedRouteName]);
+  }, [safeStores, selectedComm, selectedDay]);
 
   const openCreate = () => {
     setCreateMode('none');
@@ -589,12 +596,12 @@ export default function DriverWorkspace({
 
   const addCurrentGroupToRoute = () => {
     if (!filteredStores.length) {
-      onNotify('error', 'Нема дуќани за избраниот избор.');
+      onNotify('error', 'Нема дуќани за избраниот ден.');
       return;
     }
     const label = [
       selectedComm || 'Сите комерцијалисти',
-      selectedRouteName || 'Сите рути',
+      selectedDay || 'Сите денови',
     ]
       .filter(Boolean)
       .join(' • ');
@@ -1281,7 +1288,6 @@ export default function DriverWorkspace({
       })
       .join(' | ');
 
-    // Се тргаат само дуќаните што се означени како „Не е утоварено“ од активната рута
     const remainingRouteStops = updatedAllStops.filter(
       (s) => s.warehouseStatus !== 'unloaded'
     );
@@ -2517,7 +2523,7 @@ export default function DriverWorkspace({
           </div>
         )}
 
-        {/* МОДАЛ ЗА ОПЦИЈА 4: ИЗБОР НА РУТА */}
+        {/* МОДАЛ ЗА ОПЦИЈА 4: ИЗБОР НА РУТА (КОМЕРЦИЈАЛИСТ И ДЕН) */}
         {createMode === 'route' && (
           <div
             className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-3"
@@ -2561,14 +2567,14 @@ export default function DriverWorkspace({
                 </select>
 
                 <select
-                  value={selectedRouteName}
-                  onChange={(e) => setSelectedRouteName(e.target.value)}
+                  value={selectedDay}
+                  onChange={(e) => setSelectedDay(e.target.value)}
                   className="rounded-xl border border-slate-300 px-3 py-2.5 text-sm font-semibold bg-white"
                 >
-                  <option value="">-- Рута --</option>
-                  {routesList.map((r) => (
-                    <option key={r} value={r}>
-                      {r}
+                  <option value="">-- Ден --</option>
+                  {daysList.map((d) => (
+                    <option key={d} value={d}>
+                      {d}
                     </option>
                   ))}
                 </select>
@@ -2641,7 +2647,7 @@ export default function DriverWorkspace({
                               )}
                             </div>
                             <div className="text-xs text-slate-500">
-                              {[s.commercialist, s.route]
+                              {[s.commercialist, s.day]
                                 .filter(Boolean)
                                 .join(' • ')}
                             </div>
