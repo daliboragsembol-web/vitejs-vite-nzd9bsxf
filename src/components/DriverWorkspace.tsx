@@ -40,6 +40,14 @@ type DriverScreen = 'menu' | 'create' | 'active' | 'load';
 type CreateOptionMode = 'none' | 'code' | 'name' | 'camera' | 'route';
 type UndeliveredReasonOption = DelayReasonType | 'Не стигнав / немав време';
 
+type UnloadedReasonOption =
+  | 'Нема место во комбето'
+  | 'Не е по рута за носење'
+  | 'Не е спремен во магацин'
+  | 'Ќе се носи друг ден'
+  | 'Ќе го носи друг шофер'
+  | 'Останато';
+
 const DELAY_REASONS: UndeliveredReasonOption[] = [
   'Не ја сака робата',
   'Нема пари',
@@ -58,6 +66,15 @@ const DELAY_EXPLANATIONS: Record<UndeliveredReasonOption, string> = {
     'Не беше можно да се стигне навреме поради време/рута.',
   'Останато': 'Друга причина (задолжително наведи кратко објаснување).',
 };
+
+const UNLOADED_REASONS: UnloadedReasonOption[] = [
+  'Нема место во комбето',
+  'Не е по рута за носење',
+  'Не е спремен во магацин',
+  'Ќе се носи друг ден',
+  'Ќе го носи друг шофер',
+  'Останато',
+];
 
 interface DriverWorkspaceProps {
   user: AppUser;
@@ -311,20 +328,30 @@ export default function DriverWorkspace({
   const [navBatchIndex, setNavBatchIndex] = useState<number>(0);
   const [navStarted, setNavStarted] = useState<boolean>(false);
 
-  // Модал за „Не однесена роба“ кај конкретен стоп
+  // Модал за „Не однесена роба“ кај конкретен стоп во активна рута
   const [undeliveredModal, setUndeliveredModal] = useState<{
     storeId: string;
     reason: UndeliveredReasonOption;
     note: string;
   } | null>(null);
 
-  // Прашање при „Заврши“: Дали останатите од рутата се однесени?
+  // Прашање при „Заврши“ (рута): Дали останатите од рутата се однесени?
   const [confirmWholeRouteModal, setConfirmWholeRouteModal] =
     useState<boolean>(false);
 
-  // Режим кога шоферот одбрал „Не“
+  // Режим кога шоферот одбрал „Не“ при завршување рута
   const [partialDeliveryMode, setPartialDeliveryMode] =
     useState<boolean>(false);
+
+  // Модал за „Не е утоварено“ кај конкретен стоп во утовар
+  const [unloadedModal, setUnloadedModal] = useState<{
+    storeId: string;
+    reason: UnloadedReasonOption;
+    note: string;
+  } | null>(null);
+
+  // Прашање при „Заврши утовар“: Дали останатите дуќани се утоварени?
+  const [confirmLoadModal, setConfirmLoadModal] = useState<boolean>(false);
 
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const mapInstanceRef = useRef<any>(null);
@@ -1096,7 +1123,6 @@ export default function DriverWorkspace({
     }
   };
 
-  // При „Да“: ги задржуваме веќе означените како „Не однесена роба“, а останатите се водат како однесени
   const handleWholeRouteYes = () => {
     if (!activeRoute) return;
     const updatedStops: DriverRouteStop[] = (activeRoute.stops || []).map(
@@ -1179,6 +1205,124 @@ export default function DriverWorkspace({
     });
     setUndeliveredModal(null);
     onNotify('success', 'Зачувано како „Не однесена роба“.');
+  };
+
+  const handleSaveUnloadedModal = () => {
+    if (!unloadedModal) return;
+    if (unloadedModal.reason === 'Останато' && !unloadedModal.note.trim()) {
+      onNotify('error', 'Внеси причина за „Останато“ пред да зачуваш.');
+      return;
+    }
+
+    updateStop(unloadedModal.storeId, {
+      warehouseStatus: 'unloaded',
+      unloadedReason: unloadedModal.reason,
+      unloadedNote: unloadedModal.note.trim(),
+    });
+    setUnloadedModal(null);
+    onNotify('success', 'Зачувано како „Не е утоварено“.');
+  };
+
+  const finalizeLoadWithReport = (markRemainingAsLoaded: boolean) => {
+    if (!activeRoute) return;
+    const rawStops = Array.isArray(activeRoute.stops) ? activeRoute.stops : [];
+    const totalCount = rawStops.length;
+    if (totalCount === 0) return;
+
+    const missingUnloadedReason = rawStops.find(
+      (s) =>
+        s.warehouseStatus === 'unloaded' &&
+        (!s.unloadedReason ||
+          (s.unloadedReason === 'Останато' &&
+            !String(s.unloadedNote || '').trim()))
+    );
+    if (missingUnloadedReason) {
+      onNotify(
+        'error',
+        'За секој означен „Не е утоварено“ одбери причина и зачувај.'
+      );
+      return;
+    }
+
+    const updatedAllStops: DriverRouteStop[] = rawStops.map((st) => {
+      if (st.warehouseStatus === 'unloaded') {
+        return st;
+      }
+      if (markRemainingAsLoaded || st.warehouseStatus === 'loaded') {
+        return {
+          ...st,
+          warehouseStatus: 'loaded',
+        };
+      }
+      return st;
+    });
+
+    const unloadedStops = updatedAllStops.filter(
+      (s) => s.warehouseStatus === 'unloaded'
+    );
+    const loadedCount = Math.max(0, totalCount - unloadedStops.length);
+    const loadPct =
+      totalCount > 0
+        ? Number(((loadedCount / totalCount) * 100).toFixed(1))
+        : 100;
+
+    const unloadedSummary = unloadedStops
+      .map((s) => {
+        const st: any = storeById.get(String(s.storeId));
+        const label = `[${st?.code || '—'}] ${st?.name || 'Дуќан'}`;
+        const reasonText = s.unloadedReason
+          ? s.unloadedReason === 'Останато' && s.unloadedNote
+            ? `${s.unloadedReason}: ${s.unloadedNote}`
+            : s.unloadedNote
+            ? `${s.unloadedReason} (${s.unloadedNote})`
+            : s.unloadedReason
+          : 'Не е утоварено';
+        return `${label} (${reasonText})`;
+      })
+      .join(' | ');
+
+    // Се тргаат само дуќаните што се означени како „Не е утоварено“ од активната рута
+    const remainingRouteStops = updatedAllStops.filter(
+      (s) => s.warehouseStatus !== 'unloaded'
+    );
+
+    try {
+      onSaveRoute({
+        ...activeRoute,
+        updatedAt: Date.now(),
+        isActive: remainingRouteStops.length > 0,
+        fullRouteLoaded: unloadedStops.length === 0,
+        stops: remainingRouteStops,
+      });
+
+      if (onRecordActivity) {
+        onRecordActivity({
+          id: `driver-load-report-${activeRoute.id}-${Date.now()}`,
+          dateKey: getTodayDateKey(),
+          username: driverKey,
+          role: 'driver',
+          status: `Успешен утовар: ${loadedCount} од ${totalCount} (${loadPct}%)`,
+          buttonOutcome:
+            unloadedStops.length === 0
+              ? 'completed_order'
+              : 'passed_no_order',
+          reasonLabel:
+            unloadedStops.length > 0
+              ? `Неутоварени (${unloadedStops.length}): ${unloadedSummary}`
+              : 'Цел утовар завршен (100%)',
+          privateAdminNote: `Шофер: ${driverKey} | Утовар: ${loadedCount}/${totalCount} (${loadPct}%)`,
+        });
+      }
+
+      setConfirmLoadModal(false);
+      onNotify(
+        'success',
+        `Успешен утовар: ${loadedCount} од ${totalCount} (${loadPct}%).`
+      );
+      setScreen('active');
+    } catch {
+      onNotify('error', 'Настана грешка при зачувување на утоварот.');
+    }
   };
 
   const handleNavigateStop = async (stop: DriverRouteStop) => {
@@ -1623,6 +1767,133 @@ export default function DriverWorkspace({
     </div>
   ) : null;
 
+  const unloadedPopupModal = unloadedModal ? (
+    <div
+      className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4"
+      onClick={() => setUnloadedModal(null)}
+    >
+      <div
+        className="bg-white rounded-2xl border border-slate-200 max-w-md w-full p-5 space-y-3"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <div className="text-lg font-extrabold text-slate-900">
+            Не е утоварено
+          </div>
+          <button
+            type="button"
+            onClick={() => setUnloadedModal(null)}
+            className="p-2 rounded-xl bg-slate-100 text-slate-700"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <select
+          value={unloadedModal.reason}
+          onChange={(e) =>
+            setUnloadedModal((prev) =>
+              prev
+                ? { ...prev, reason: e.target.value as UnloadedReasonOption }
+                : null
+            )
+          }
+          className="w-full rounded-xl border border-rose-300 bg-white px-3 py-2.5 text-sm font-semibold text-slate-900"
+        >
+          {UNLOADED_REASONS.map((reason) => (
+            <option key={reason} value={reason}>
+              {reason}
+            </option>
+          ))}
+        </select>
+
+        <input
+          type="text"
+          value={unloadedModal.note}
+          onChange={(e) =>
+            setUnloadedModal((prev) =>
+              prev ? { ...prev, note: e.target.value } : null
+            )
+          }
+          placeholder={
+            unloadedModal.reason === 'Останато'
+              ? 'Внеси причина...'
+              : 'Забелешка...'
+          }
+          className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm"
+        />
+
+        <div className="flex items-center justify-between gap-2 pt-1">
+          <button
+            type="button"
+            onClick={() => setUnloadedModal(null)}
+            className="px-4 py-2.5 rounded-xl bg-slate-100 text-slate-800 text-sm font-bold"
+          >
+            Назад
+          </button>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                updateStop(unloadedModal.storeId, {
+                  warehouseStatus: 'pending',
+                  unloadedReason: undefined,
+                  unloadedNote: '',
+                });
+                setUnloadedModal(null);
+              }}
+              className="px-4 py-2.5 rounded-xl bg-amber-100 text-amber-950 text-sm font-extrabold"
+            >
+              Бриши
+            </button>
+
+            <button
+              type="button"
+              onClick={handleSaveUnloadedModal}
+              className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-extrabold"
+            >
+              Зачувај
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  ) : null;
+
+  const confirmLoadQuestionModal = confirmLoadModal ? (
+    <div
+      className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4"
+      onClick={() => setConfirmLoadModal(false)}
+    >
+      <div
+        className="bg-white rounded-2xl border border-slate-200 max-w-sm w-full p-6 space-y-4 text-center"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="text-lg font-extrabold text-slate-900">
+          Дали останатите дуќани се утоварени?
+        </div>
+
+        <div className="grid grid-cols-2 gap-3 pt-1">
+          <button
+            type="button"
+            onClick={() => finalizeLoadWithReport(true)}
+            className="py-3.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-base font-extrabold"
+          >
+            Да
+          </button>
+          <button
+            type="button"
+            onClick={() => finalizeLoadWithReport(false)}
+            className="py-3.5 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-base font-extrabold"
+          >
+            Не
+          </button>
+        </div>
+      </div>
+    </div>
+  ) : null;
+
   const topBar = (title: string, canBack: boolean) => (
     <div className="bg-white rounded-2xl border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-2.5">
       <div>
@@ -1663,7 +1934,7 @@ export default function DriverWorkspace({
     </div>
   );
 
-  // ГЛАВНО МЕНИ НА ШОФЕРОТ — ИСТА ГОЛЕМИНА НА СИТЕ 3 КОПЧИЊА
+  // ГЛАВНО МЕНИ НА ШОФЕРОТ
   if (screen === 'menu') {
     const activeCount = activeRoute?.stops?.length || 0;
     const loadedCount =
@@ -1724,6 +1995,9 @@ export default function DriverWorkspace({
     const loadedCount = stops.filter(
       (s) => s?.warehouseStatus === 'loaded'
     ).length;
+    const unloadedCount = stops.filter(
+      (s) => s?.warehouseStatus === 'unloaded'
+    ).length;
 
     return (
       <div className="space-y-4">
@@ -1747,17 +2021,32 @@ export default function DriverWorkspace({
             <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100">
               <div className="text-base font-bold text-slate-900">
                 Утоварено: {loadedCount} / {stops.length}
+                {unloadedCount > 0 && (
+                  <span className="ml-2 text-sm font-extrabold text-rose-700">
+                    • Не е утоварено: {unloadedCount}
+                  </span>
+                )}
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setPartialDeliveryMode(false);
-                  setScreen('active');
-                }}
-                className="px-5 py-3 rounded-xl bg-emerald-600 text-white text-sm font-extrabold"
-              >
-                Активна рута
-              </button>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setConfirmLoadModal(true)}
+                  className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-extrabold"
+                >
+                  Заврши утовар
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPartialDeliveryMode(false);
+                    setScreen('active');
+                  }}
+                  className="px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-extrabold"
+                >
+                  Активна рута
+                </button>
+              </div>
             </div>
 
             <div className="space-y-2">
@@ -1767,18 +2056,21 @@ export default function DriverWorkspace({
                   ? storeById.get(stopStoreId)
                   : null;
                 const isLoaded = st?.warehouseStatus === 'loaded';
+                const isUnloaded = st?.warehouseStatus === 'unloaded';
                 const note = getStoreNote(store, stopStoreId);
 
                 return (
                   <div
                     key={`load-${stopStoreId || 'item'}-${routeNumber}`}
-                    className={`rounded-xl border p-3.5 flex flex-wrap items-center justify-between gap-2 ${
-                      isLoaded
+                    className={`rounded-xl border p-3.5 space-y-2.5 ${
+                      isUnloaded
+                        ? 'bg-rose-50/70 border-rose-300'
+                        : isLoaded
                         ? 'bg-emerald-50/60 border-emerald-200'
                         : 'bg-white border-slate-200'
                     }`}
                   >
-                    <div className="min-w-0 flex-1">
+                    <div className="min-w-0">
                       <div className="font-bold text-slate-900">
                         {loadIdx + 1}. утовар (#{routeNumber}) — [
                         {String(store?.code || '—')}] {String(store?.name || 'Дуќан')}
@@ -1788,23 +2080,54 @@ export default function DriverWorkspace({
                           {note}
                         </div>
                       )}
+                      {isUnloaded && (
+                        <div className="mt-1 rounded-lg bg-rose-100/90 border border-rose-200 px-2.5 py-1.5 text-xs font-bold text-rose-950">
+                          Не е утоварено
+                          {st.unloadedReason ? ` • ${st.unloadedReason}` : ''}
+                          {st.unloadedNote ? ` (${st.unloadedNote})` : ''}
+                        </div>
+                      )}
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() =>
-                        updateStop(stopStoreId, {
-                          warehouseStatus: isLoaded ? 'pending' : 'loaded',
-                        })
-                      }
-                      className={`px-4 py-2.5 rounded-xl text-sm font-extrabold ${
-                        isLoaded
-                          ? 'bg-emerald-600 text-white'
-                          : 'bg-slate-100 text-slate-800 hover:bg-emerald-50'
-                      }`}
-                    >
-                      {isLoaded ? 'Утоварено ✓' : 'Означи утоварено'}
-                    </button>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateStop(stopStoreId, {
+                            warehouseStatus: isLoaded ? 'pending' : 'loaded',
+                            unloadedReason: undefined,
+                            unloadedNote: '',
+                          })
+                        }
+                        className={`px-3.5 py-2.5 rounded-xl text-sm font-extrabold ${
+                          isLoaded
+                            ? 'bg-emerald-600 text-white'
+                            : 'bg-slate-100 text-slate-800 hover:bg-emerald-50'
+                        }`}
+                      >
+                        {isLoaded ? 'Утоварено ✓' : 'Означи утоварено'}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setUnloadedModal({
+                            storeId: stopStoreId,
+                            reason:
+                              (st.unloadedReason as UnloadedReasonOption) ||
+                              UNLOADED_REASONS[0],
+                            note: st.unloadedNote || '',
+                          })
+                        }
+                        className={`px-3.5 py-2.5 rounded-xl text-sm font-extrabold ${
+                          isUnloaded
+                            ? 'bg-rose-600 text-white'
+                            : 'bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200'
+                        }`}
+                      >
+                        Не е утоварено
+                      </button>
+                    </div>
                   </div>
                 );
               })}
@@ -1812,6 +2135,8 @@ export default function DriverWorkspace({
           </div>
         )}
         {fullRouteModal}
+        {unloadedPopupModal}
+        {confirmLoadQuestionModal}
       </div>
     );
   }
@@ -1869,7 +2194,7 @@ export default function DriverWorkspace({
           </div>
         </div>
 
-        {/* МОДАЛ ЗА ОПЦИЈА 1: ДОДАЈ ДУЌАН ПО ШИФРА (КОМПАКТНА ТАСТАТУРА) */}
+        {/* МОДАЛ ЗА ОПЦИЈА 1: ДОДАЈ ДУЌАН ПО ШИФРА */}
         {createMode === 'code' && (
           <div
             className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-3"
@@ -2192,7 +2517,7 @@ export default function DriverWorkspace({
           </div>
         )}
 
-        {/* МОДАЛ ЗА ОПЦИЈА 4: ИЗБОР НА РУТА (САМО КОМЕРЦИЈАЛИСТ И РУТА) */}
+        {/* МОДАЛ ЗА ОПЦИЈА 4: ИЗБОР НА РУТА */}
         {createMode === 'route' && (
           <div
             className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-3"
