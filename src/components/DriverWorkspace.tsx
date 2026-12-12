@@ -54,7 +54,8 @@ const DELAY_EXPLANATIONS: Record<UndeliveredReasonOption, string> = {
   'Нема пари': 'Нема готовина / средства за плаќање при испорака.',
   'Затворен дуќан': 'Објектот е затворен во моментот на посета.',
   'Погрешна локација': 'Адресата или координатите не се совпаѓаат со терен.',
-  'Не стигнав / немав време': 'Не беше можно да се стигне навреме поради време/рута.',
+  'Не стигнав / немав време':
+    'Не беше можно да се стигне навреме поради време/рута.',
   'Останато': 'Друга причина (задолжително наведи кратко објаснување).',
 };
 
@@ -70,16 +71,6 @@ interface DriverWorkspaceProps {
   onLogout: () => void;
   onNotify: (type: 'success' | 'error', text: string) => void;
 }
-
-const WEEKDAYS = [
-  'Понеделник',
-  'Вторник',
-  'Среда',
-  'Четврток',
-  'Петок',
-  'Сабота',
-  'Недела',
-];
 
 function isInRegion(coords: { lat: number; lng: number } | null): boolean {
   if (!coords) return false;
@@ -293,10 +284,9 @@ export default function DriverWorkspace({
     candidates: StoreRecord[];
   } | null>(null);
 
-  // Опција 4: Рута по комерцијалист и ден
+  // Опција 4: Рута по комерцијалист и рута
   const [selectedComm, setSelectedComm] = useState('');
-  const [selectedDay, setSelectedDay] = useState('');
-  const [selectedCity, setSelectedCity] = useState('');
+  const [selectedRouteName, setSelectedRouteName] = useState('');
   const [addedBatches, setAddedBatches] = useState<string[]>([]);
 
   // Опција 3: Слика / камера за 6-цифрени шифри
@@ -432,28 +422,17 @@ export default function DriverWorkspace({
     return Array.from(set).sort((a, b) => a.localeCompare(b));
   }, [safeStores, safeNotes]);
 
-  const daysList = useMemo(() => {
-    const set = new Set<string>(WEEKDAYS);
-    safeStores.forEach((s: any) => {
-      const d = String(s.day || s.visitDay || s.routeDay || '').trim();
-      if (d) set.add(d);
-    });
-    return Array.from(set);
-  }, [safeStores]);
-
-  const citiesList = useMemo(() => {
+  const routesList = useMemo(() => {
     const set = new Set<string>();
     safeStores.forEach((s: any) => {
-      const city = String(
-        s.city || s.municipality || s.region || s.route || ''
-      ).trim();
-      if (city) set.add(city);
+      const r = String(s.route || '').trim();
+      if (r) set.add(r);
     });
     return Array.from(set).sort((a, b) => a.localeCompare(b));
   }, [safeStores]);
 
   const filteredStores = useMemo(() => {
-    const hasFilter = Boolean(selectedComm || selectedDay || selectedCity);
+    const hasFilter = Boolean(selectedComm || selectedRouteName);
     if (!hasFilter) return [];
 
     return safeStores.filter((s: any) => {
@@ -462,27 +441,22 @@ export default function DriverWorkspace({
       )
         .trim()
         .toLowerCase();
-      const day = String(s.day || s.visitDay || s.routeDay || '')
-        .trim()
-        .toLowerCase();
-      const city = String(
-        s.city || s.municipality || s.region || s.route || ''
-      )
+      const rName = String(s.route || '')
         .trim()
         .toLowerCase();
 
       if (selectedComm && comm !== selectedComm.trim().toLowerCase()) {
         return false;
       }
-      if (selectedDay && day && day !== selectedDay.trim().toLowerCase()) {
-        return false;
-      }
-      if (selectedCity && !city.includes(selectedCity.trim().toLowerCase())) {
+      if (
+        selectedRouteName &&
+        rName !== selectedRouteName.trim().toLowerCase()
+      ) {
         return false;
       }
       return true;
     });
-  }, [safeStores, selectedComm, selectedDay, selectedCity]);
+  }, [safeStores, selectedComm, selectedRouteName]);
 
   const openCreate = () => {
     setCreateMode('none');
@@ -588,13 +562,12 @@ export default function DriverWorkspace({
 
   const addCurrentGroupToRoute = () => {
     if (!filteredStores.length) {
-      onNotify('error', 'Нема дуќани за избраниот ден/рута.');
+      onNotify('error', 'Нема дуќани за избраниот избор.');
       return;
     }
     const label = [
       selectedComm || 'Сите комерцијалисти',
-      selectedDay || 'Сите денови',
-      selectedCity || '',
+      selectedRouteName || 'Сите рути',
     ]
       .filter(Boolean)
       .join(' • ');
@@ -1690,7 +1663,7 @@ export default function DriverWorkspace({
     </div>
   );
 
-  // ГЛАВНО МЕНИ НА ШОФЕРОТ
+  // ГЛАВНО МЕНИ НА ШОФЕРОТ — ИСТА ГОЛЕМИНА НА СИТЕ 3 КОПЧИЊА
   if (screen === 'menu') {
     const activeCount = activeRoute?.stops?.length || 0;
     const loadedCount =
@@ -1705,7 +1678,7 @@ export default function DriverWorkspace({
           <button
             type="button"
             onClick={openCreate}
-            className="bg-blue-600 hover:bg-blue-700 text-white rounded-2xl p-6 text-left shadow-sm transition-colors"
+            className="min-h-[116px] bg-blue-600 hover:bg-blue-700 text-white rounded-2xl p-6 text-left shadow-sm transition-colors flex flex-col justify-center"
           >
             <div className="text-xl font-extrabold">Креирај рута</div>
           </button>
@@ -1716,7 +1689,7 @@ export default function DriverWorkspace({
               setPartialDeliveryMode(false);
               setScreen('active');
             }}
-            className="bg-emerald-600 hover:bg-emerald-700 text-white rounded-2xl p-6 text-left shadow-sm transition-colors"
+            className="min-h-[116px] bg-emerald-600 hover:bg-emerald-700 text-white rounded-2xl p-6 text-left shadow-sm transition-colors flex flex-col justify-center"
           >
             <div className="text-xl font-extrabold">Активна рута</div>
             <div className="text-sm text-emerald-100 mt-1">
@@ -1727,7 +1700,7 @@ export default function DriverWorkspace({
           <button
             type="button"
             onClick={() => setScreen('load')}
-            className="bg-amber-500 hover:bg-amber-600 text-slate-950 rounded-2xl p-6 text-left shadow-sm transition-colors"
+            className="min-h-[116px] bg-amber-500 hover:bg-amber-600 text-slate-950 rounded-2xl p-6 text-left shadow-sm transition-colors flex flex-col justify-center"
           >
             <div className="text-xl font-extrabold">Утовар</div>
             <div className="text-sm text-amber-950 mt-1">
@@ -1859,9 +1832,9 @@ export default function DriverWorkspace({
                 setCodeKeypadValue('');
                 setCreateMode('code');
               }}
-              className="rounded-xl p-3.5 text-left bg-blue-600 hover:bg-blue-700 text-white font-extrabold text-base transition-colors"
+              className="min-h-[72px] rounded-xl p-3.5 text-left bg-blue-600 hover:bg-blue-700 text-white font-extrabold text-base transition-colors flex flex-col justify-center"
             >
-              1. Додај дуќан по шифра
+              <span>1. Додај дуќан по шифра</span>
             </button>
 
             <button
@@ -1870,25 +1843,28 @@ export default function DriverWorkspace({
                 setNameQuery('');
                 setCreateMode('name');
               }}
-              className="rounded-xl p-3.5 text-left bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold text-base transition-colors"
+              className="min-h-[72px] rounded-xl p-3.5 text-left bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold text-base transition-colors flex flex-col justify-center"
             >
-              2. Додај дуќан по име
+              <span>2. Додај дуќан по име</span>
             </button>
 
             <button
               type="button"
               onClick={() => setCreateMode('camera')}
-              className="rounded-xl p-3.5 text-left bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-base transition-colors"
+              className="min-h-[72px] rounded-xl p-3.5 text-left bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-base transition-colors flex flex-col justify-center"
             >
-              3. Додај шифри од камера
+              <span>3. Додај шифри од камера</span>
             </button>
 
             <button
               type="button"
               onClick={() => setCreateMode('route')}
-              className="rounded-xl p-3.5 text-left bg-amber-500 hover:bg-amber-600 text-slate-950 font-extrabold text-base transition-colors"
+              className="min-h-[72px] rounded-xl p-3.5 text-left bg-amber-500 hover:bg-amber-600 text-slate-950 transition-colors flex flex-col justify-center"
             >
-              4. Избор на рута од комерцијалист и ден
+              <span className="font-extrabold text-base">Избор на рута</span>
+              <span className="text-xs font-semibold text-slate-900/85 mt-0.5">
+                комерцијалист и ден
+              </span>
             </button>
           </div>
         </div>
@@ -2216,7 +2192,7 @@ export default function DriverWorkspace({
           </div>
         )}
 
-        {/* МОДАЛ ЗА ОПЦИЈА 4: ИЗБОР НА РУТА ОД КОМЕРЦИЈАЛИСТ И ДЕН */}
+        {/* МОДАЛ ЗА ОПЦИЈА 4: ИЗБОР НА РУТА (САМО КОМЕРЦИЈАЛИСТ И РУТА) */}
         {createMode === 'route' && (
           <div
             className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-3"
@@ -2228,7 +2204,7 @@ export default function DriverWorkspace({
             >
               <div className="flex items-center justify-between gap-2">
                 <div className="text-base font-extrabold text-slate-900">
-                  4. Избор на рута од комерцијалист и ден
+                  Избор на рута
                 </div>
                 <button
                   type="button"
@@ -2245,7 +2221,7 @@ export default function DriverWorkspace({
                 </div>
               )}
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <select
                   value={selectedComm}
                   onChange={(e) => setSelectedComm(e.target.value)}
@@ -2260,27 +2236,14 @@ export default function DriverWorkspace({
                 </select>
 
                 <select
-                  value={selectedDay}
-                  onChange={(e) => setSelectedDay(e.target.value)}
+                  value={selectedRouteName}
+                  onChange={(e) => setSelectedRouteName(e.target.value)}
                   className="rounded-xl border border-slate-300 px-3 py-2.5 text-sm font-semibold bg-white"
                 >
-                  <option value="">-- Ден --</option>
-                  {daysList.map((d) => (
-                    <option key={d} value={d}>
-                      {d}
-                    </option>
-                  ))}
-                </select>
-
-                <select
-                  value={selectedCity}
-                  onChange={(e) => setSelectedCity(e.target.value)}
-                  className="rounded-xl border border-slate-300 px-3 py-2.5 text-sm font-semibold bg-white"
-                >
-                  <option value="">-- Град / Рута --</option>
-                  {citiesList.map((city) => (
-                    <option key={city} value={city}>
-                      {city}
+                  <option value="">-- Рута --</option>
+                  {routesList.map((r) => (
+                    <option key={r} value={r}>
+                      {r}
                     </option>
                   ))}
                 </select>
@@ -2353,7 +2316,7 @@ export default function DriverWorkspace({
                               )}
                             </div>
                             <div className="text-xs text-slate-500">
-                              {[s.commercialist, s.day, s.city || s.route]
+                              {[s.commercialist, s.route]
                                 .filter(Boolean)
                                 .join(' • ')}
                             </div>
