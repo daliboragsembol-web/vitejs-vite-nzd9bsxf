@@ -13,6 +13,8 @@ import {
   Check,
   Search,
   Building2,
+  PackageX,
+  RotateCcw,
 } from 'lucide-react';
 import type { StoreRecord } from '../types/store';
 import { startUserGpsTracking } from '../utils/gpsTracker';
@@ -47,6 +49,13 @@ type UnloadedReasonOption =
   | 'Ќе се носи друг ден'
   | 'Ќе го носи друг шофер'
   | 'Останато';
+
+interface TodayUnloadedItem {
+  storeId: string;
+  reason: UnloadedReasonOption;
+  note: string;
+  removedAt: number;
+}
 
 const DELAY_REASONS: UndeliveredReasonOption[] = [
   'Не ја сака робата',
@@ -97,6 +106,38 @@ interface DriverWorkspaceProps {
   onRefresh: () => void;
   onLogout: () => void;
   onNotify: (type: 'success' | 'error', text: string) => void;
+}
+
+function getTodayUnloadedStorageKey(driverKey: string): string {
+  return `ag_sembol_today_unloaded_${driverKey.toLowerCase()}_${getTodayDateKey()}`;
+}
+
+function readTodayUnloadedList(driverKey: string): TodayUnloadedItem[] {
+  if (typeof localStorage === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem(getTodayUnloadedStorageKey(driverKey));
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((x) => x && typeof x.storeId === 'string');
+  } catch {
+    return [];
+  }
+}
+
+function persistTodayUnloadedList(
+  driverKey: string,
+  items: TodayUnloadedItem[]
+): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    localStorage.setItem(
+      getTodayUnloadedStorageKey(driverKey),
+      JSON.stringify(items)
+    );
+  } catch {
+    // игнорирај
+  }
 }
 
 function isInRegion(coords: { lat: number; lng: number } | null): boolean {
@@ -362,6 +403,30 @@ export default function DriverWorkspace({
 
   // Прашање при „Заврши утовар“: Дали останатите дуќани се утоварени?
   const [confirmLoadModal, setConfirmLoadModal] = useState<boolean>(false);
+
+  // Неутоварени од денес (може да се уредуваат или вратат во утовар/рута)
+  const [todayUnloaded, setTodayUnloaded] = useState<TodayUnloadedItem[]>(() =>
+    readTodayUnloadedList(driverKey)
+  );
+  const [todayUnloadedModalOpen, setTodayUnloadedModalOpen] =
+    useState<boolean>(false);
+  const [editingTodayUnloadedId, setEditingTodayUnloadedId] = useState<
+    string | null
+  >(null);
+
+  useEffect(() => {
+    setTodayUnloaded(readTodayUnloadedList(driverKey));
+  }, [driverKey]);
+
+  const updateTodayUnloaded = (
+    updater: (prev: TodayUnloadedItem[]) => TodayUnloadedItem[]
+  ) => {
+    setTodayUnloaded((prev) => {
+      const next = updater(prev);
+      persistTodayUnloadedList(driverKey, next);
+      return next;
+    });
+  };
 
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const mapInstanceRef = useRef<any>(null);
@@ -1273,6 +1338,26 @@ export default function DriverWorkspace({
         ? Number(((loadedCount / totalCount) * 100).toFixed(1))
         : 100;
 
+    // Ги зачувуваме неутоварените во „Неутоварени од денес“ за да може шоферот да ги врати или уреди подоцна
+    if (unloadedStops.length > 0) {
+      const nowTs = Date.now();
+      updateTodayUnloaded((prev) => {
+        const map = new Map<string, TodayUnloadedItem>();
+        prev.forEach((item) => map.set(String(item.storeId), item));
+        unloadedStops.forEach((s) => {
+          map.set(String(s.storeId), {
+            storeId: String(s.storeId),
+            reason:
+              (s.unloadedReason as UnloadedReasonOption) ||
+              'Не е спремен во магацин',
+            note: s.unloadedNote || '',
+            removedAt: nowTs,
+          });
+        });
+        return Array.from(map.values());
+      });
+    }
+
     const unloadedSummary = unloadedStops
       .map((s) => {
         const st: any = storeById.get(String(s.storeId));
@@ -1329,6 +1414,96 @@ export default function DriverWorkspace({
     } catch {
       onNotify('error', 'Настана грешка при зачувување на утоварот.');
     }
+  };
+
+  // Враќање на неутоварен дуќан од денес назад во активната рута и во утовар
+  const handleRestoreTodayUnloaded = (item: TodayUnloadedItem) => {
+    const storeId = String(item.storeId);
+    const st: any = storeById.get(storeId);
+    const now = Date.now();
+
+    const restoredStop: DriverRouteStop = {
+      storeId,
+      deliveryStatus: 'pending',
+      delayReason: undefined,
+      delayNote: '',
+      warehouseStatus: 'loaded',
+      unloadedReason: undefined,
+      unloadedNote: '',
+    };
+
+    try {
+      if (activeRoute) {
+        const exists = (activeRoute.stops || []).some(
+          (s) => String(s.storeId) === storeId
+        );
+        const nextStops = exists
+          ? (activeRoute.stops || []).map((s) =>
+              String(s.storeId) === storeId ? restoredStop : s
+            )
+          : [...(activeRoute.stops || []), restoredStop];
+
+        onSaveRoute({
+          ...activeRoute,
+          updatedAt: now,
+          isActive: true,
+          stops: nextStops,
+        });
+      } else {
+        onSaveRoute({
+          id: `route-${now}`,
+          driverUsername: driverKey,
+          createdAt: now,
+          updatedAt: now,
+          isActive: true,
+          fullRouteLoaded: true,
+          stops: [restoredStop],
+        });
+      }
+
+      updateTodayUnloaded((prev) =>
+        prev.filter((x) => String(x.storeId) !== storeId)
+      );
+      if (editingTodayUnloadedId === storeId) {
+        setEditingTodayUnloadedId(null);
+      }
+      onNotify(
+        'success',
+        `Вратен во утовар и рута: [${st?.code || '—'}] ${st?.name || 'Дуќан'}`
+      );
+    } catch {
+      onNotify('error', 'Настана грешка при враќање на дуќанот.');
+    }
+  };
+
+  const handleSaveTodayUnloadedEdit = (
+    storeId: string,
+    reason: UnloadedReasonOption,
+    note: string
+  ) => {
+    if (reason === 'Останато' && !note.trim()) {
+      onNotify('error', 'Внеси причина за „Останато“.');
+      return;
+    }
+    updateTodayUnloaded((prev) =>
+      prev.map((x) =>
+        String(x.storeId) === String(storeId)
+          ? { ...x, reason, note: note.trim() }
+          : x
+      )
+    );
+    setEditingTodayUnloadedId(null);
+    onNotify('success', 'Причината е ажурирана.');
+  };
+
+  const handleRemoveTodayUnloaded = (storeId: string) => {
+    updateTodayUnloaded((prev) =>
+      prev.filter((x) => String(x.storeId) !== String(storeId))
+    );
+    if (editingTodayUnloadedId === storeId) {
+      setEditingTodayUnloadedId(null);
+    }
+    onNotify('success', 'Тргнато од листата неутоварени од денес.');
   };
 
   const handleNavigateStop = async (stop: DriverRouteStop) => {
@@ -1900,6 +2075,110 @@ export default function DriverWorkspace({
     </div>
   ) : null;
 
+  // Модал за „Неутоварени од денес“ (уредување и враќање во утовар/рута)
+  const todayUnloadedModal = todayUnloadedModalOpen ? (
+    <div
+      className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4"
+      onClick={() => {
+        setTodayUnloadedModalOpen(false);
+        setEditingTodayUnloadedId(null);
+      }}
+    >
+      <div
+        className="bg-white rounded-2xl border border-slate-200 max-w-lg w-full p-5 space-y-3 max-h-[88vh] overflow-y-auto"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <div className="text-lg font-extrabold text-slate-900 flex items-center gap-2">
+            <PackageX className="w-5 h-5 text-rose-600" />
+            Неутоварени од денес ({todayUnloaded.length})
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setTodayUnloadedModalOpen(false);
+              setEditingTodayUnloadedId(null);
+            }}
+            className="p-2 rounded-xl bg-slate-100 text-slate-700"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {todayUnloaded.length === 0 ? (
+          <div className="text-sm text-slate-600 py-4 text-center">
+            Нема неутоварени дуќани од денес.
+          </div>
+        ) : (
+          <div className="space-y-2.5">
+            {todayUnloaded.map((item) => {
+              const st: any = storeById.get(String(item.storeId));
+              const isEditing = editingTodayUnloadedId === item.storeId;
+
+              return (
+                <div
+                  key={item.storeId}
+                  className="rounded-xl border border-rose-200 bg-rose-50/50 p-3.5 space-y-2.5"
+                >
+                  <div className="min-w-0">
+                    <div className="text-sm font-extrabold text-slate-900">
+                      [{st?.code || '—'}] {st?.name || 'Дуќан'}
+                    </div>
+                    <div className="text-xs font-bold text-rose-900 mt-0.5">
+                      {item.reason}
+                      {item.note ? ` (${item.note})` : ''}
+                    </div>
+                  </div>
+
+                  {isEditing ? (
+                    <TodayUnloadedInlineEditor
+                      item={item}
+                      onCancel={() => setEditingTodayUnloadedId(null)}
+                      onSave={(newReason, newNote) =>
+                        handleSaveTodayUnloadedEdit(
+                          item.storeId,
+                          newReason,
+                          newNote
+                        )
+                      }
+                    />
+                  ) : (
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handleRestoreTodayUnloaded(item)}
+                        className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold inline-flex items-center gap-1.5"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        Врати во утовар / рута
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setEditingTodayUnloadedId(item.storeId)}
+                        className="px-3 py-2 rounded-xl bg-white border border-slate-300 text-slate-800 text-xs font-extrabold"
+                      >
+                        Уреди причина
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveTodayUnloaded(item.storeId)}
+                        className="px-3 py-2 rounded-xl bg-rose-100 text-rose-800 text-xs font-extrabold"
+                      >
+                        Избриши
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </div>
+  ) : null;
+
   const topBar = (title: string, canBack: boolean) => (
     <div className="bg-white rounded-2xl border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-2.5">
       <div>
@@ -1987,7 +2266,20 @@ export default function DriverWorkspace({
             </div>
           </button>
         </div>
+
+        {todayUnloaded.length > 0 && (
+          <button
+            type="button"
+            onClick={() => setTodayUnloadedModalOpen(true)}
+            className="w-full rounded-2xl bg-rose-50 hover:bg-rose-100 border-2 border-rose-200 px-4 py-3.5 text-rose-900 text-sm font-extrabold inline-flex items-center justify-center gap-2"
+          >
+            <PackageX className="w-4 h-4 text-rose-600" />
+            Неутоварени од денес ({todayUnloaded.length})
+          </button>
+        )}
+
         {fullRouteModal}
+        {todayUnloadedModal}
       </div>
     );
   }
@@ -2008,6 +2300,17 @@ export default function DriverWorkspace({
     return (
       <div className="space-y-4">
         {topBar('Утовар', true)}
+
+        {todayUnloaded.length > 0 && (
+          <button
+            type="button"
+            onClick={() => setTodayUnloadedModalOpen(true)}
+            className="w-full rounded-2xl bg-rose-50 hover:bg-rose-100 border-2 border-rose-200 px-4 py-3 text-rose-900 text-sm font-extrabold inline-flex items-center justify-center gap-2"
+          >
+            <PackageX className="w-4 h-4 text-rose-600" />
+            Неутоварени од денес ({todayUnloaded.length}) — Уреди / Врати
+          </button>
+        )}
 
         {!activeRoute || stops.length === 0 ? (
           <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center space-y-3">
@@ -2143,6 +2446,7 @@ export default function DriverWorkspace({
         {fullRouteModal}
         {unloadedPopupModal}
         {confirmLoadQuestionModal}
+        {todayUnloadedModal}
       </div>
     );
   }
@@ -2775,6 +3079,17 @@ export default function DriverWorkspace({
     <div className="space-y-4">
       {topBar('Активна рута', !partialDeliveryMode)}
 
+      {todayUnloaded.length > 0 && (
+        <button
+          type="button"
+          onClick={() => setTodayUnloadedModalOpen(true)}
+          className="w-full rounded-2xl bg-rose-50 hover:bg-rose-100 border-2 border-rose-200 px-4 py-3 text-rose-900 text-sm font-extrabold inline-flex items-center justify-center gap-2"
+        >
+          <PackageX className="w-4 h-4 text-rose-600" />
+          Неутоварени од денес ({todayUnloaded.length}) — Уреди / Врати
+        </button>
+      )}
+
       {!activeRoute || stops.length === 0 ? (
         <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center space-y-3">
           <div className="text-base font-bold text-slate-800">
@@ -2960,6 +3275,63 @@ export default function DriverWorkspace({
       {branchPromptModal}
       {undeliveredPopupModal}
       {wholeRouteQuestionModal}
+      {todayUnloadedModal}
+    </div>
+  );
+}
+
+function TodayUnloadedInlineEditor({
+  item,
+  onCancel,
+  onSave,
+}: {
+  item: TodayUnloadedItem;
+  onCancel: () => void;
+  onSave: (reason: UnloadedReasonOption, note: string) => void;
+}) {
+  const [reason, setReason] = useState<UnloadedReasonOption>(item.reason);
+  const [note, setNote] = useState<string>(item.note);
+
+  return (
+    <div className="space-y-2 pt-1">
+      <select
+        value={reason}
+        onChange={(e) => setReason(e.target.value as UnloadedReasonOption)}
+        className="w-full rounded-xl border border-rose-300 bg-white px-3 py-2 text-xs font-semibold text-slate-900"
+      >
+        {UNLOADED_REASONS.map((r) => (
+          <option key={r} value={r}>
+            {r}
+          </option>
+        ))}
+      </select>
+
+      <input
+        type="text"
+        value={note}
+        onChange={(e) => setNote(e.target.value)}
+        placeholder={
+          reason === 'Останато' ? 'Внеси причина...' : 'Забелешка...'
+        }
+        className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
+      />
+
+      <div className="flex justify-end gap-2">
+        <button
+          type="button"
+          onClick={onCancel}
+          className="px-3 py-1.5 rounded-lg bg-slate-100 text-slate-800 text-xs font-bold"
+        >
+          Откажи
+        </button>
+        <button
+          type="button"
+          onClick={() => onSave(reason, note)}
+          className="px-3.5 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-extrabold"
+        >
+          Зачувај
+        </button>
+      </div>
     </div>
   );
 }
