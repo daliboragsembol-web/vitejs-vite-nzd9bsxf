@@ -80,6 +80,17 @@ interface LocationChangeRow {
   newLocation: string;
 }
 
+interface DriverCompletedReportRow {
+  id: string;
+  dateKey: string;
+  username: string;
+  deliveredCount: number;
+  totalCount: number;
+  successPct: number;
+  statusText: string;
+  undeliveredDetails: string;
+}
+
 interface UserSummaryRow {
   username: string;
   role: 'driver' | 'commercialist';
@@ -100,6 +111,7 @@ interface UserSummaryRow {
   gpsPassedCount: number;
   gpsSuccessPct: number;
   locationChanges: LocationChangeRow[];
+  driverCompletedReports: DriverCompletedReportRow[];
 }
 
 function getYesterdayDateKey(): string {
@@ -180,23 +192,43 @@ function getStoreAssignedUsername(st: any): string {
   ).trim();
 }
 
-// Претворање на полето `day` во број на ден во неделата (0 = Недела, 1 = Понеделник ... 6 = Сабота)
 function parseDayToWeekday(rawDay: unknown): number | null {
   const s = String(rawDay ?? '')
     .trim()
     .toLowerCase();
   if (!s) return null;
 
-  if (s === '0' || s === '7' || s.startsWith('нед') || s.startsWith('ned') || s.startsWith('sun')) {
+  if (
+    s === '0' ||
+    s === '7' ||
+    s.startsWith('нед') ||
+    s.startsWith('ned') ||
+    s.startsWith('sun')
+  ) {
     return 0;
   }
-  if (s === '1' || s.startsWith('пон') || s.startsWith('pon') || s.startsWith('mon')) {
+  if (
+    s === '1' ||
+    s.startsWith('пон') ||
+    s.startsWith('pon') ||
+    s.startsWith('mon')
+  ) {
     return 1;
   }
-  if (s === '2' || s.startsWith('вто') || s.startsWith('vto') || s.startsWith('tue')) {
+  if (
+    s === '2' ||
+    s.startsWith('вто') ||
+    s.startsWith('vto') ||
+    s.startsWith('tue')
+  ) {
     return 2;
   }
-  if (s === '3' || s.startsWith('сре') || s.startsWith('sre') || s.startsWith('wed')) {
+  if (
+    s === '3' ||
+    s.startsWith('сре') ||
+    s.startsWith('sre') ||
+    s.startsWith('wed')
+  ) {
     return 3;
   }
   if (
@@ -208,10 +240,20 @@ function parseDayToWeekday(rawDay: unknown): number | null {
   ) {
     return 4;
   }
-  if (s === '5' || s.startsWith('пет') || s.startsWith('pet') || s.startsWith('fri')) {
+  if (
+    s === '5' ||
+    s.startsWith('пет') ||
+    s.startsWith('pet') ||
+    s.startsWith('fri')
+  ) {
     return 5;
   }
-  if (s === '6' || s.startsWith('саб') || s.startsWith('sab') || s.startsWith('sat')) {
+  if (
+    s === '6' ||
+    s.startsWith('саб') ||
+    s.startsWith('sab') ||
+    s.startsWith('sat')
+  ) {
     return 6;
   }
   return null;
@@ -232,6 +274,37 @@ function getWeekdaysInRange(minD: string, maxD: string): number[] {
     guard += 1;
   }
   return days;
+}
+
+function parseDriverCompletedReport(
+  item: RouteActivityLogEntry
+): DriverCompletedReportRow | null {
+  const statusStr = String(item.status || '');
+  if (item.role !== 'driver' || !statusStr.startsWith('Завршена рута:')) {
+    return null;
+  }
+
+  const m = statusStr.match(
+    /Завршена рута:\s*(\d+)\s*однесени од\s*(\d+)\s*\(([0-9.]+)%\)/i
+  );
+  const deliveredCount = m ? Number.parseInt(m[1], 10) : 0;
+  const totalCount = m ? Number.parseInt(m[2], 10) : 0;
+  const successPct = m
+    ? Number.parseFloat(m[3])
+    : totalCount > 0
+    ? Number(((deliveredCount / totalCount) * 100).toFixed(1))
+    : 100;
+
+  return {
+    id: item.id,
+    dateKey: item.dateKey,
+    username: item.username,
+    deliveredCount,
+    totalCount,
+    successPct,
+    statusText: statusStr,
+    undeliveredDetails: String(item.reasonLabel || '').trim(),
+  };
 }
 
 export default function AdminRouteReports({
@@ -261,7 +334,6 @@ export default function AdminRouteReports({
     return map;
   }, [stores]);
 
-  // Број на планирани дуќани по комерцијалист за избраниот датум / период според полето `day`
   const plannedStoreCountByUser = useMemo(() => {
     const counts = new Map<string, number>();
     const from = dateFrom || yesterday;
@@ -381,6 +453,18 @@ export default function AdminRouteReports({
     });
   }, [activityLogs, dateFrom, dateTo, yesterday, roleFilter, selectedUser]);
 
+  const driverReportsByUser = useMemo(() => {
+    const map = new Map<string, DriverCompletedReportRow[]>();
+    filteredRawLogs.forEach((item) => {
+      const parsed = parseDriverCompletedReport(item);
+      if (!parsed) return;
+      const list = map.get(parsed.username) || [];
+      list.push(parsed);
+      map.set(parsed.username, list);
+    });
+    return map;
+  }, [filteredRawLogs]);
+
   const locationChangesByUser = useMemo(() => {
     const map = new Map<string, LocationChangeRow[]>();
 
@@ -390,7 +474,9 @@ export default function AdminRouteReports({
         Boolean(item.oldLocation && item.newLocation);
       if (!isLocChange) return;
 
-      const dt = item.locationChangedAt ? new Date(item.locationChangedAt) : null;
+      const dt = item.locationChangedAt
+        ? new Date(item.locationChangedAt)
+        : null;
       const timeText =
         dt && !Number.isNaN(dt.getTime())
           ? dt.toLocaleTimeString('mk-MK', {
@@ -422,7 +508,8 @@ export default function AdminRouteReports({
     const regularLogs = filteredRawLogs.filter(
       (item) =>
         item.status !== 'Ажурирана локација' &&
-        !(item.oldLocation && item.newLocation)
+        !(item.oldLocation && item.newLocation) &&
+        !String(item.status || '').startsWith('Завршена рута:')
     );
 
     const grouped = new Map<string, RouteActivityLogEntry[]>();
@@ -534,6 +621,7 @@ export default function AdminRouteReports({
       }
 
       const locChanges = locationChangesByUser.get(u.username) || [];
+      const driverReports = driverReportsByUser.get(u.username) || [];
       const assignedStoresCount =
         u.role === 'commercialist'
           ? plannedStoreCountByUser.get(u.username) || 0
@@ -559,11 +647,13 @@ export default function AdminRouteReports({
         gpsPassedCount: 0,
         gpsSuccessPct: 0,
         locationChanges: locChanges,
+        driverCompletedReports: driverReports,
       });
     });
 
     displayedRows.forEach((row) => {
       const locChanges = locationChangesByUser.get(row.username) || [];
+      const driverReports = driverReportsByUser.get(row.username) || [];
       const assignedStoresCount =
         row.role === 'commercialist'
           ? plannedStoreCountByUser.get(row.username) || 0
@@ -589,6 +679,7 @@ export default function AdminRouteReports({
         gpsPassedCount: 0,
         gpsSuccessPct: 0,
         locationChanges: locChanges,
+        driverCompletedReports: driverReports,
       };
 
       existing.totalKm = Number((existing.totalKm + row.distanceKm).toFixed(1));
@@ -661,6 +752,7 @@ export default function AdminRouteReports({
     displayedRows,
     effectiveThreshold,
     locationChangesByUser,
+    driverReportsByUser,
     plannedStoreCountByUser,
   ]);
 
@@ -710,11 +802,7 @@ export default function AdminRouteReports({
       overThresholdCount,
       totalLocChanges,
     };
-  }, [
-    displayedRows,
-    effectiveThreshold,
-    locationChangesByUser,
-  ]);
+  }, [displayedRows, effectiveThreshold, locationChangesByUser]);
 
   const handleExportCsvForExcel = () => {
     const escapeCsv = (val: string | number) => {
@@ -1174,6 +1262,35 @@ export default function AdminRouteReports({
                     </button>
                   </div>
                 </div>
+
+                {u.role === 'driver' && u.driverCompletedReports.length > 0 && (
+                  <div className="rounded-xl border border-blue-200 bg-blue-50/50 p-2.5 space-y-1.5">
+                    <div className="text-xs font-extrabold text-blue-950">
+                      Извештаи за завршени рути ({u.driverCompletedReports.length})
+                    </div>
+                    <div className="space-y-1">
+                      {u.driverCompletedReports.map((rep) => (
+                        <div
+                          key={rep.id}
+                          className="text-xs text-slate-800 bg-white rounded-lg border border-blue-100 px-2.5 py-1.5"
+                        >
+                          <div className="font-extrabold text-slate-900">
+                            {rep.dateKey} — Шофер: {rep.username} • Однесени:{' '}
+                            <span className="text-emerald-700">
+                              {rep.deliveredCount} од {rep.totalCount}
+                            </span>{' '}
+                            • Успешност: <b>{rep.successPct}%</b>
+                          </div>
+                          {rep.undeliveredDetails && (
+                            <div className="text-[11px] text-rose-800 mt-0.5">
+                              {rep.undeliveredDetails}
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
 
                 {u.role === 'commercialist' && (
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-2 pt-1">
