@@ -6,6 +6,8 @@ import {
   LogOut,
   Truck,
   CheckCircle2,
+  ClipboardList,
+  X,
 } from 'lucide-react';
 import type { StoreRecord } from '../types/store';
 import type {
@@ -69,6 +71,8 @@ export default function WarehouseWorkspace({
 
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [statusFilter, setStatusFilter] = useState<StopStatusFilter>('all');
+  const [isInventoryModalOpen, setIsInventoryModalOpen] =
+    useState<boolean>(false);
 
   const currentRoute = useMemo(() => {
     return (
@@ -193,6 +197,44 @@ export default function WarehouseWorkspace({
       });
   }, [currentRoute, searchQuery, statusFilter, storeById]);
 
+  const inventoryEmptyModal = isInventoryModalOpen ? (
+    <div
+      className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4"
+      onClick={() => setIsInventoryModalOpen(false)}
+    >
+      <div
+        className="bg-white rounded-2xl border border-slate-200 max-w-xl w-full min-h-[320px] p-5 flex flex-col justify-between gap-4 shadow-xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-200">
+          <div className="text-base font-extrabold text-slate-900">
+            Попис
+          </div>
+          <button
+            type="button"
+            onClick={() => setIsInventoryModalOpen(false)}
+            aria-label="Затвори прозорец за попис"
+            className="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="flex-1" />
+
+        <div className="flex justify-end pt-2 border-t border-slate-100">
+          <button
+            type="button"
+            onClick={() => setIsInventoryModalOpen(false)}
+            className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-900 text-white text-xs font-extrabold"
+          >
+            Затвори
+          </button>
+        </div>
+      </div>
+    </div>
+  ) : null;
+
   return (
     <div className="space-y-4">
       <header className="bg-white rounded-2xl shadow-sm border border-slate-200 px-4 py-3.5 flex flex-wrap items-center justify-between gap-2">
@@ -206,6 +248,14 @@ export default function WarehouseWorkspace({
           </p>
         </div>
         <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setIsInventoryModalOpen(true)}
+            className="px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold inline-flex items-center gap-1.5 shadow-xs"
+          >
+            <ClipboardList className="w-3.5 h-3.5" />
+            Попис
+          </button>
           <button
             type="button"
             onClick={onRefresh}
@@ -410,6 +460,8 @@ export default function WarehouseWorkspace({
           )}
         </>
       )}
+
+      {inventoryEmptyModal}
     </div>
   );
 }
